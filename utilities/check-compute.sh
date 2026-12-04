@@ -5,7 +5,8 @@ echo "Checking compute capacity in cluster..."
 #min_cpu="${1:-80}"
 min_cpu="${1:-160}"
 #min_mem="${2:-325058560}"
-min_mem="${2:-659257660}"
+#min_mem="${2:-659257660}"
+min_mem="${2:-659251392}"
 total_cpu=0
 while read -r cpu
 do   

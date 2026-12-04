@@ -520,8 +520,12 @@ spec:
       description: Deploy postgresql
       type: string
     - name: ENABLE_E2E_MON
-      default: 'false'
+      default: 'true'
       description: Enable End to End Monitoring in Capabilities
+      type: string
+    - name: ACE_VAULT_KEY
+      default: 'vaultkey'
+      description: Key to create ACE Vault
       type: string
     - name: APIC_API_KEY
       default: ''
@@ -550,6 +554,9 @@ spec:
     - name: IBM_ENTITLEMENT_KEY_ID
       default: a65ac528-bbca-1425-8d07-fde9e2f1ff70
       type: string
+    - name: PERSONAL_ENTITLEMENT_KEY
+      description: Personal Entitlement Key
+      type: string
     - name: RUN_TASK
       default: 'false'
       type: string
@@ -560,7 +567,7 @@ spec:
           value: >-
             set -o xtrace
 
-            REPO_SIGNATURE="JGR-20261030-001"
+            REPO_SIGNATURE="JGR-20261117-001"
 
             echo "Setting up workspace for pipeline"
             
@@ -1050,24 +1057,6 @@ spec:
         - input: "$(tasks.check-cp4i-version.results.output)"
           operator: in
           values: ["SC2", "CD"]
-    - name: get-entitlement-key
-      params:
-        - name: KEY_ID
-          value: $(params.IBM_ENTITLEMENT_KEY_ID)
-        - name: SECRETS_MANAGER_ENDPOINT_URL
-          value: $(params.IBM_SECRETS_MANAGER_ENDPOINT)
-      runAfter:
-        - create-extra-namespaces
-      taskRef:
-        kind: Task
-        name: ibmcloud-secrets-manager-get
-      when:
-        - input: "$(tasks.setup-workspace.results.output)"
-          operator: in
-          values: ["true"]
-        - input: "$(tasks.check-cp4i-version.results.output)"
-          operator: in
-          values: ["SC2", "CD"]
     - name: create-ibm-entitlement-key
       params:
         - name: SCRIPT
@@ -1084,8 +1073,9 @@ spec:
                     username=$(oc get secret ibm-entitlement-key -n $NS -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq -r '.auths."cp.icr.io".username')
                     password=$(oc get secret ibm-entitlement-key -n $NS -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq -r '.auths."cp.icr.io".password')
 
-                    if [[ "$username" == "cp" ]] && [[ "$password" == "$(tasks.get-entitlement-key.results.secret-value)" ]]; then
+                    if [[ "$username" == "cp" ]] && [[ "$password" == "$(params.PERSONAL_ENTITLEMENT_KEY)" ]]; then
                         echo "Secret ibm-entitlement-key was already created. Skipping secret creation"
+                        exit 0
                     else
                         echo "Existing ibm-entitlement-key password does not match retrieved key. Deleting..."
                         oc delete secret ibm-entitlement-key -n $NS --ignore-not-found=true
@@ -1093,7 +1083,7 @@ spec:
                         echo "Creating new ibm-entitlement-key secret"
                         oc create secret docker-registry ibm-entitlement-key \
                             --docker-username=cp \
-                            --docker-password=$(tasks.get-entitlement-key.results.secret-value) \
+                            --docker-password=$(params.PERSONAL_ENTITLEMENT_KEY) \
                             --docker-server=cp.icr.io \
                             --namespace=$NS
                     fi
@@ -1101,7 +1091,7 @@ spec:
                     echo "Creating new ibm-entitlement-key secret"
                     oc create secret docker-registry ibm-entitlement-key \
                         --docker-username=cp \
-                        --docker-password=$(tasks.get-entitlement-key.results.secret-value) \
+                        --docker-password=$(params.PERSONAL_ENTITLEMENT_KEY) \
                         --docker-server=cp.icr.io \
                         --namespace=$NS
                 fi
@@ -1110,7 +1100,7 @@ spec:
         - name: VERSION
           value: latest
       runAfter:
-        - get-entitlement-key
+        - create-extra-namespaces
       taskRef:
         kind: Task
         name: jgr-task-0.2
@@ -2210,21 +2200,24 @@ spec:
 
             echo "Preparing queue manager instance manifest"
 
-            case "$(tasks.check-cp4i-version.results.output)" in
-
-                "SC2")
-            
-                    MQ_VERSION='9.4.0.15-r1'
-            
-                    ;;
-            
-                "CD")
-                    
-                    MQ_VERSION='9.4.3.1-r1'
-                    
-                    ;;
-            
-            esac
+            if [[ "$(params.ENABLE_E2E_MON)" == "true" ]]; then
+              XTRC="true"
+              E2EM_INST_NAME='e2e-monitoring'
+              E2EM_NAMESPACE=$(params.CP4I_NAMESPACE)
+              E2EM_SECRET_NAME='e2em'
+              E2EM_CONFIGMAP_MQ='e2em-ca'
+              echo "Validating E2EM Security Configuration..."
+              if [[ -z "$(oc get secret $E2EM_SECRET_NAME -n $E2EM_NAMESPACE --no-headers --ignore-not-found)" ]]; then
+                echo "Warning: Secret $E2EM_SECRET_NAME is not defined in namespace $E2EM_NAMESPACE. Tracing will not be configured."
+                XTRC=""
+              fi
+              if [[ -z "$(oc get configmap $E2EM_CONFIGMAP_MQ -n $E2EM_NAMESPACE --no-headers --ignore-not-found)" ]]; then
+                echo "Warning: ConfigMap $E2EM_CONFIGMAP_MQ is not defined in namespace $E2EM_NAMESPACE. Tracing will not be configured."
+                XTRC=""
+              fi
+            else
+              XTRC=""
+            fi
 
             echo "Getting info from CSV..."
 
@@ -2240,6 +2233,22 @@ spec:
                 MQ_VERSION=${MQ_VERSION} \
                 OCP_BLOCK_STORAGE=$(params.OCP_BLOCK_STORAGE) \
                 sh > qmgr-ace-single-instance.yaml
+
+            if [ -n "$XTRC" ]; then
+              echo "Configuring End-to-End Monitoring for Queue Manager instance..."
+              echo "Getting Monitoring info..."
+              E2EM_TOKEN=$(oc get secret $E2EM_SECRET_NAME -n $E2EM_NAMESPACE -o jsonpath="{.data.token}" | base64 -d)
+              E2EM_OTEL_ENDPOINT=$(oc get monitorings $E2EM_INST_NAME -n $E2EM_NAMESPACE -o jsonpath='{.status.endpoints[?(@.name=="grpcs")].uri}')
+              E2EM_OTEL_URL=${E2EM_OTEL_ENDPOINT%:*}
+              echo "Preparing E2EM extra fields..."
+              ( echo "cat <<EOF" ; cat templates/template-monitoring-mq.yaml ;) | \
+                QMGR_NAME=${QMGR_NAME} \
+                E2EM_TOKEN=${E2EM_TOKEN} \
+                E2EM_OTEL_ENDPOINT=${E2EM_OTEL_ENDPOINT} \
+                E2EM_OTEL_URL=${E2EM_OTEL_URL} \
+                sh > monitoring-mq.yaml
+              yq -i '. *= load("monitoring-mq.yaml")' qmgr-ace-single-instance.yaml
+            fi
 
             echo "Deploying queue manager instance"
 
@@ -3057,6 +3066,168 @@ spec:
           values: ["true"]
       workspaces:
         - name: cp4i-ws
+    - name: ace-configuration-e2em
+      params:
+        - name: SCRIPT
+          value: >-
+            set -o xtrace
+
+            if [[ -z $(oc get deployment ibm-appconnect-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]]; then 
+                echo "Skipping ACE E2E Monitoring config deployment, Operator was not installed."
+                exit 0
+            fi
+
+            cd workspace/cp4i-ws/cp4i-deployer-helper
+
+            NS_NAME=$(params.ACE_NAMESPACE)
+
+            E2EM_INST_NAME='e2e-monitoring'
+            
+            E2EM_NAMESPACE=$(params.CP4I_NAMESPACE)
+            
+            E2EM_SECRET_NAME='e2em'
+            
+            E2EM_CONFIGMAP="$E2EM_SECRET_NAME-ca"
+            
+            E2EM_CERT_NAME="$E2EM_CONFIGMAP.crt"
+
+            if [[ -z "$(oc get secret $E2EM_SECRET_NAME -n $E2EM_NAMESPACE --no-headers --ignore-not-found)" ]]; then
+                echo "ERROR: Secret $E2EM_SECRET_NAME is not defined in namespace $E2EM_NAMESPACE. Check and try again."
+                exit 0
+            fi
+
+            if [[ -z "$(oc get configmap $E2EM_CONFIGMAP -n $E2EM_NAMESPACE --no-headers --ignore-not-found)" ]]; then
+                echo "ERROR: ConfigMap $E2EM_CONFIGMAP is not defined in namespace $E2EM_NAMESPACE. Check and try again."
+                exit 0
+            fi
+
+            VAULT_KEY=$(params.ACE_VAULT_KEY)
+
+            E2EM_OTEL_ENDPOINT=$(oc get monitorings e2e-monitoring -n $NS_NAME -o jsonpath='{.status.endpoints[?(@.name=="grpcs")].uri}')
+
+            CONFIG_NAME="e2em-vault"
+
+            if [[ -n "$(oc get configuration ${CONFIG_NAME} -n $(params.ACE_NAMESPACE) --no-headers --ignore-not-found)"  ]]; then
+                echo "Skipping ACE Configuration deployment, ${CONFIG_NAME} already exists."
+            else
+              echo "Getting Monitoring info..."
+              E2EM_TOKEN=$(oc get secret -n $NS_NAME e2em -o jsonpath="{.data.token}" | base64 -d)
+              E2EM_OTEL_URL=${E2EM_OTEL_ENDPOINT%:*}
+              VAULT_NAME=$E2EM_SECRET_NAME              
+              ibmint create vault $VAULT_NAME --external-directory-vault-key $VAULT_KEY
+              ibmint set credential --external-directory-vault $VAULT_NAME --credential-type opentelemetry --credential-name $VAULT_NAME --auth-type accessToken --access-token "$E2EM_TOKEN" --external-directory-vault-key $VAULT_KEY
+              ibmint export credentials --archive-location "$VAULT_NAME.zip" --archive-key $VAULT_KEY --external-directory-vault $VAULT_NAME --external-directory-vault-key $VAULT_KEY
+              CONFIG_CONTENT_BASE64=$(base64 -i "$VAULT_NAME.zip" | tr -d '\n')
+              CONFIG_TYPE="vaultarchive"
+              CONFIG_NS=$NS_NAME
+              CONFIG_DESCRIPTION="Vault to connect to E2EM instance"
+              ( echo "cat <<EOF" ; cat templates/template-ace-config-content.yaml ;) | \
+                CONFIG_NAME=${CONFIG_NAME} \
+                CONFIG_TYPE=${CONFIG_TYPE} \
+                CONFIG_NS=${CONFIG_NS} \
+                CONFIG_DESCRIPTION=${CONFIG_DESCRIPTION} \
+                CONFIG_CONTENT_BASE64=${CONFIG_CONTENT_BASE64} \
+                sh > ace-config-e2em-vault.yaml
+              echo "Creating ACE Configuration..."
+              oc apply -f ace-config-e2em-vault.yaml
+            fi
+
+            cat <<EOF >ace-e2em-vaultkey.txt
+
+            $VAULT_KEY
+            
+            EOF
+
+            CONFIG_NAME="e2em-vault-key"
+
+            if [[ -n "$(oc get configuration ${CONFIG_NAME} -n $(params.ACE_NAMESPACE) --no-headers --ignore-not-found)"  ]]; then
+                echo "Skipping ACE Configuration deployment, ${CONFIG_NAME} already exists."
+            else
+              CONFIG_DATA_BASE64=$(base64 -i ace-e2em-vaultkey.txt | tr -d '\n')
+              CONFIG_TYPE="vaultarchivekey"
+              CONFIG_NS=$NS_NAME
+              CONFIG_DESCRIPTION="Vault Key to access E2EM Vault"
+              ( echo "cat <<EOF" ; cat templates/template-ace-config-data.yaml ;) | \
+                  CONFIG_NAME=${CONFIG_NAME} \
+                  CONFIG_TYPE=${CONFIG_TYPE} \
+                  CONFIG_NS=${CONFIG_NS} \
+                  CONFIG_DESCRIPTION=${CONFIG_DESCRIPTION} \
+                  CONFIG_DATA_BASE64=${CONFIG_DATA_BASE64} \
+                  sh > ace-config-e2em-vault-key.yaml
+              echo "Creating ACE Configuration..."
+              oc apply -f ace-config-e2em-vault-key.yaml
+            fi
+
+            CONFIG_NAME="e2em-ca-cert"
+
+            if [[ -n "$(oc get configuration ${CONFIG_NAME} -n $(params.ACE_NAMESPACE) --no-headers --ignore-not-found)"  ]]; then
+                echo "Skipping ACE Configuration deployment, ${CONFIG_NAME} already exists."
+            else
+              oc get configmap $E2EM_CONFIGMAP -n $E2EM_NAMESPACE -o jsonpath="{.data['service-ca\.crt']}" > "$E2EM_CERT_NAME"
+              zip e2em-cacert "$E2EM_CERT_NAME"
+              CONFIG_CONTENT_BASE64=$(base64 -i e2em-cacert.zip | tr -d '\n')
+              CONFIG_TYPE="generic"
+              CONFIG_NS=$NS_NAME
+              CONFIG_DESCRIPTION="E2EM instance CA Cert"
+              ( echo "cat <<EOF" ; cat templates/template-ace-config-content.yaml ;) | \
+                CONFIG_NAME=${CONFIG_NAME} \
+                CONFIG_TYPE=${CONFIG_TYPE} \
+                CONFIG_NS=${CONFIG_NS} \
+                CONFIG_DESCRIPTION=${CONFIG_DESCRIPTION} \
+                CONFIG_CONTENT_BASE64=${CONFIG_CONTENT_BASE64} \
+                sh > ace-config-e2em-ca-cert.yaml
+              echo "Creating ACE Configuration..."
+              oc apply -f ace-config-e2em-ca-cert.yaml        
+            fi
+
+            CONFIG_NAME="e2em-server-conf-override"
+
+            if [[ -n "$(oc get configuration ${CONFIG_NAME} -n $(params.ACE_NAMESPACE) --no-headers --ignore-not-found)"  ]]; then
+                echo "Skipping ACE Configuration deployment, ${CONFIG_NAME} already exists."
+            else
+              CONFIG_TYPE="serverconf"
+              CONFIG_NS=$NS_NAME
+              CONFIG_DESCRIPTION="Server Conf override to connect with E2EM instance"
+              ( echo "cat <<EOF" ; cat templates/template-monitoring-ace-server-config.yaml ;) | \
+                E2EM_OTEL_ENDPOINT=${E2EM_OTEL_ENDPOINT} \
+                E2EM_SECID=${E2EM_SECRET_NAME} \
+                E2EM_CERT_NAME=${E2EM_CERT_NAME} \
+                sh > monitoring-ace-server-config.yaml
+              CONFIG_DATA_BASE64=$(base64 -i monitoring-ace-server-config.yaml | tr -d '\n')
+              ( echo "cat <<EOF" ; cat templates/template-ace-config-data.yaml ;) | \
+                  CONFIG_NAME=${CONFIG_NAME} \
+                  CONFIG_TYPE=${CONFIG_TYPE} \
+                  CONFIG_NS=${CONFIG_NS} \
+                  CONFIG_DESCRIPTION=${CONFIG_DESCRIPTION} \
+                  CONFIG_DATA_BASE64=${CONFIG_DATA_BASE64} \
+                  sh > ace-config-e2em-server-conf-override.yaml
+              echo "Creating ACE Configuration..."
+              oc apply -f ace-config-e2em-server-conf-override.yaml
+            fi
+
+            echo "E2E Monitoring configurations are created"
+        - name: VERSION
+          value: latest
+      runAfter:
+        - mq-nha-crr-instance-deployment
+      taskRef:
+        kind: Task
+        name: jgr-task-0.3
+      when:
+        - input: "$(tasks.setup-workspace.results.output)"
+          operator: in
+          values: ["true"]
+        - input: "$(tasks.check-cp4i-version.results.output)"
+          operator: in
+          values: ["SC2", "CD"]
+        - input: "$(params.DEPLOY_ACE_DEMOS)"
+          operator: in
+          values: ["true"]
+        - input: "$(params.ENABLE_E2E_MON)"
+          operator: in
+          values: ["true"]
+      workspaces:
+        - name: cp4i-ws
     - name: ace-configuration-barauth
       params:
         - name: SCRIPT
@@ -3101,7 +3272,7 @@ spec:
         - name: VERSION
           value: latest
       runAfter:
-        - mq-nha-crr-instance-deployment
+        - ace-configuration-e2em
       taskRef:
         kind: Task
         name: jgr-task-0.2
@@ -3292,6 +3463,39 @@ spec:
 
             cd workspace/cp4i-ws/cp4i-deployer-helper
 
+            NS_NAME=$(params.ACE_NAMESPACE)
+
+            export ACE_CONFIG_E2EM_CERT='e2em-ca-cert'
+
+            export ACE_CONFIG_E2EM_VAULT='e2em-vault'
+            
+            export ACE_CONFIG_E2EM_VAULT_KEY='e2em-vault-key'
+            
+            export ACE_CONFIG_E2EM_SERVER_CONF='e2em-server-conf-override'
+
+            if [[ "$(params.ENABLE_E2E_MON)" == "true" ]]; then
+              XTRC="true"
+              echo "Validating E2EM Configurations..."
+              if [[ -z "$(oc get configuration $ACE_CONFIG_E2EM_CERT -n $NS_NAME --no-headers --ignore-not-found)" ]]; then
+                echo "ERROR: Configuration $ACE_CONFIG_E2EM_CERT is not defined in namespace $NS_NAME. Tracing will not be configured."
+                XTRC=""
+              fi
+              if [[ -z "$(oc get configuration $ACE_CONFIG_E2EM_VAULT -n $NS_NAME --no-headers --ignore-not-found)" ]]; then
+                echo "ERROR: Configuration $ACE_CONFIG_E2EM_VAULT is not defined in namespace $NS_NAME. Tracing will not be configured."
+                XTRC=""
+              fi
+              if [[ -z "$(oc get configuration $ACE_CONFIG_E2EM_VAULT_KEY -n $NS_NAME --no-headers --ignore-not-found)" ]]; then
+                echo "ERROR: Configuration $ACE_CONFIG_E2EM_VAULT_KEY is not defined in namespace $NS_NAME. Tracing will not be configured."
+                XTRC=""
+              fi
+              if [[ -z "$(oc get configuration $ACE_CONFIG_E2EM_SERVER_CONF -n $NS_NAME --no-headers --ignore-not-found)" ]]; then
+                echo "ERROR: Configuration $ACE_CONFIG_E2EM_SERVER_CONF is not defined in namespace $NS_NAME. Tracing will not be configured."
+                XTRC=""
+              fi
+            else
+              XTRC=""
+            fi
+
             echo "Getting info from CSV..."
 
             SUB_NAME=$(oc get deployment ibm-appconnect-operator -n openshift-operators -o jsonpath='{.metadata.labels.olm\.owner}')
@@ -3309,6 +3513,11 @@ spec:
                 INST_VER=${INST_VER} \
                 INST_LIC=${INST_LIC} \
                 sh > 10-ace-is-mqapi-prem-instance.yaml
+
+            if [ -n "$XTRC" ]; then
+              echo "Configuring End-to-End Monitoring for Integration MQAPI PREM..."
+              yq -i '.spec.configurations += [strenv(ACE_CONFIG_E2EM_CERT),strenv(ACE_CONFIG_E2EM_VAULT),strenv(ACE_CONFIG_E2EM_VAULT_KEY),strenv(ACE_CONFIG_E2EM_SERVER_CONF)]' 10-ace-is-mqapi-prem-instance.yaml
+            fi
 
             echo "Deploying Integration MQAPI PREM..."
             
@@ -3331,6 +3540,11 @@ spec:
                 INST_VER=${INST_VER} \
                 INST_LIC=${INST_LIC} \
                 sh > 11-ace-is-mqapi-dflt-instance.yaml
+
+            if [ -n "$XTRC" ]; then
+              echo "Configuring End-to-End Monitoring for Integration MQAPI DFLT..."
+              yq -i '.spec.configurations += [strenv(ACE_CONFIG_E2EM_CERT),strenv(ACE_CONFIG_E2EM_VAULT),strenv(ACE_CONFIG_E2EM_VAULT_KEY),strenv(ACE_CONFIG_E2EM_SERVER_CONF)]' 11-ace-is-mqapi-dflt-instance.yaml
+            fi
 
             oc apply -f 11-ace-is-mqapi-dflt-instance.yaml -n $(params.ACE_NAMESPACE)
 
@@ -3451,6 +3665,39 @@ spec:
 
             cd workspace/cp4i-ws/cp4i-deployer-helper
 
+            NS_NAME=$(params.ACE_NAMESPACE)
+
+            export ACE_CONFIG_E2EM_CERT='e2em-ca-cert'
+
+            export ACE_CONFIG_E2EM_VAULT='e2em-vault'
+            
+            export ACE_CONFIG_E2EM_VAULT_KEY='e2em-vault-key'
+            
+            export ACE_CONFIG_E2EM_SERVER_CONF='e2em-server-conf-override'
+
+            if [[ "$(params.ENABLE_E2E_MON)" == "true" ]]; then
+              XTRC="true"
+              echo "Validating E2EM Configurations..."
+              if [[ -z "$(oc get configuration $ACE_CONFIG_E2EM_CERT -n $NS_NAME --no-headers --ignore-not-found)" ]]; then
+                echo "ERROR: Configuration $ACE_CONFIG_E2EM_CERT is not defined in namespace $NS_NAME. Tracing will not be configured."
+                XTRC=""
+              fi
+              if [[ -z "$(oc get configuration $ACE_CONFIG_E2EM_VAULT -n $NS_NAME --no-headers --ignore-not-found)" ]]; then
+                echo "ERROR: Configuration $ACE_CONFIG_E2EM_VAULT is not defined in namespace $NS_NAME. Tracing will not be configured."
+                XTRC=""
+              fi
+              if [[ -z "$(oc get configuration $ACE_CONFIG_E2EM_VAULT_KEY -n $NS_NAME --no-headers --ignore-not-found)" ]]; then
+                echo "ERROR: Configuration $ACE_CONFIG_E2EM_VAULT_KEY is not defined in namespace $NS_NAME. Tracing will not be configured."
+                XTRC=""
+              fi
+              if [[ -z "$(oc get configuration $ACE_CONFIG_E2EM_SERVER_CONF -n $NS_NAME --no-headers --ignore-not-found)" ]]; then
+                echo "ERROR: Configuration $ACE_CONFIG_E2EM_SERVER_CONF is not defined in namespace $NS_NAME. Tracing will not be configured."
+                XTRC=""
+              fi
+            else
+              XTRC=""
+            fi
+
             echo "Getting info from CSV..."
 
             SUB_NAME=$(oc get deployment ibm-appconnect-operator -n openshift-operators -o jsonpath='{.metadata.labels.olm\.owner}')
@@ -3485,6 +3732,11 @@ spec:
               INST_LIC=${INST_LIC} \
               BAR_FILE=${BAR_FILE} \
               sh > ace-is-designer-sfleads-instance.yaml
+
+            if [ -n "$XTRC" ]; then
+              echo "Configuring End-to-End Monitoring for Integration SFLEADS..."
+              yq -i '.spec.configurations += [strenv(ACE_CONFIG_E2EM_CERT),strenv(ACE_CONFIG_E2EM_VAULT),strenv(ACE_CONFIG_E2EM_VAULT_KEY),strenv(ACE_CONFIG_E2EM_SERVER_CONF)]' ace-is-designer-sfleads-instance.yaml
+            fi
 
             echo "Deploying Integration SFLEADS..."
             
@@ -3674,6 +3926,39 @@ spec:
 
             cd workspace/cp4i-ws/cp4i-deployer-helper
 
+            NS_NAME=$(params.ACE_NAMESPACE)
+
+            export ACE_CONFIG_E2EM_CERT='e2em-ca-cert'
+
+            export ACE_CONFIG_E2EM_VAULT='e2em-vault'
+            
+            export ACE_CONFIG_E2EM_VAULT_KEY='e2em-vault-key'
+            
+            export ACE_CONFIG_E2EM_SERVER_CONF='e2em-server-conf-override'
+
+            if [[ "$(params.ENABLE_E2E_MON)" == "true" ]]; then
+              XTRC="true"
+              echo "Validating E2EM Configurations..."
+              if [[ -z "$(oc get configuration $ACE_CONFIG_E2EM_CERT -n $NS_NAME --no-headers --ignore-not-found)" ]]; then
+                echo "ERROR: Configuration $ACE_CONFIG_E2EM_CERT is not defined in namespace $NS_NAME. Tracing will not be configured."
+                XTRC=""
+              fi
+              if [[ -z "$(oc get configuration $ACE_CONFIG_E2EM_VAULT -n $NS_NAME --no-headers --ignore-not-found)" ]]; then
+                echo "ERROR: Configuration $ACE_CONFIG_E2EM_VAULT is not defined in namespace $NS_NAME. Tracing will not be configured."
+                XTRC=""
+              fi
+              if [[ -z "$(oc get configuration $ACE_CONFIG_E2EM_VAULT_KEY -n $NS_NAME --no-headers --ignore-not-found)" ]]; then
+                echo "ERROR: Configuration $ACE_CONFIG_E2EM_VAULT_KEY is not defined in namespace $NS_NAME. Tracing will not be configured."
+                XTRC=""
+              fi
+              if [[ -z "$(oc get configuration $ACE_CONFIG_E2EM_SERVER_CONF -n $NS_NAME --no-headers --ignore-not-found)" ]]; then
+                echo "ERROR: Configuration $ACE_CONFIG_E2EM_SERVER_CONF is not defined in namespace $NS_NAME. Tracing will not be configured."
+                XTRC=""
+              fi
+            else
+              XTRC=""
+            fi
+
             echo "Getting info from CSV..."
 
             SUB_NAME=$(oc get deployment ibm-appconnect-operator -n openshift-operators -o jsonpath='{.metadata.labels.olm\.owner}')
@@ -3691,6 +3976,11 @@ spec:
               INST_VER=${INST_VER} \
               INST_LIC=${INST_LIC} \
               sh > 13-ace-is-mqfwd-event-instance.yaml
+
+            if [ -n "$XTRC" ]; then
+                echo "Configuring End-to-End Monitoring for Integration MQFWD EVENT..."
+                yq -i '.spec.configurations += [strenv(ACE_CONFIG_E2EM_CERT),strenv(ACE_CONFIG_E2EM_VAULT),strenv(ACE_CONFIG_E2EM_VAULT_KEY),strenv(ACE_CONFIG_E2EM_SERVER_CONF)]' 13-ace-is-mqfwd-event-instance.yaml
+            fi
 
             echo "Deploying Integration MQFWD..."
             
@@ -3715,8 +4005,13 @@ spec:
               INST_NAME=${INST_NAME} \
               INST_VER=${INST_VER} \
               INST_LIC=${INST_LIC} \
-              sh > 14-ace-is-mock-backend-instance.yaml            
-            
+              sh > 14-ace-is-mock-backend-instance.yaml
+
+            if [ -n "$XTRC" ]; then
+                echo "Configuring End-to-End Monitoring for Backend Integration..."
+                yq -i '.spec.configurations += [strenv(ACE_CONFIG_E2EM_CERT),strenv(ACE_CONFIG_E2EM_VAULT),strenv(ACE_CONFIG_E2EM_VAULT_KEY),strenv(ACE_CONFIG_E2EM_SERVER_CONF)]' 14-ace-is-mock-backend-instance.yaml
+            fi
+
             oc apply -f 14-ace-is-mock-backend-instance.yaml -n $(params.ACE_NAMESPACE)
 
             echo "Waiting for Integration Server to be deployed..."
@@ -3918,6 +4213,39 @@ spec:
 
             cd workspace/cp4i-ws/cp4i-deployer-helper
 
+            NS_NAME=$(params.ACE_NAMESPACE)
+            
+            export ACE_CONFIG_E2EM_CERT='e2em-ca-cert'
+
+            export ACE_CONFIG_E2EM_VAULT='e2em-vault'
+            
+            export ACE_CONFIG_E2EM_VAULT_KEY='e2em-vault-key'
+            
+            export ACE_CONFIG_E2EM_SERVER_CONF='e2em-server-conf-override'
+
+            if [[ "$(params.ENABLE_E2E_MON)" == "true" ]]; then
+              XTRC="true"
+              echo "Validating E2EM Configurations..."
+              if [[ -z "$(oc get configuration $ACE_CONFIG_E2EM_CERT -n $NS_NAME --no-headers --ignore-not-found)" ]]; then
+                echo "ERROR: Configuration $ACE_CONFIG_E2EM_CERT is not defined in namespace $NS_NAME. Tracing will not be configured."
+                XTRC=""
+              fi
+              if [[ -z "$(oc get configuration $ACE_CONFIG_E2EM_VAULT -n $NS_NAME --no-headers --ignore-not-found)" ]]; then
+                echo "ERROR: Configuration $ACE_CONFIG_E2EM_VAULT is not defined in namespace $NS_NAME. Tracing will not be configured."
+                XTRC=""
+              fi
+              if [[ -z "$(oc get configuration $ACE_CONFIG_E2EM_VAULT_KEY -n $NS_NAME --no-headers --ignore-not-found)" ]]; then
+                echo "ERROR: Configuration $ACE_CONFIG_E2EM_VAULT_KEY is not defined in namespace $NS_NAME. Tracing will not be configured."
+                XTRC=""
+              fi
+              if [[ -z "$(oc get configuration $ACE_CONFIG_E2EM_SERVER_CONF -n $NS_NAME --no-headers --ignore-not-found)" ]]; then
+                echo "ERROR: Configuration $ACE_CONFIG_E2EM_SERVER_CONF is not defined in namespace $NS_NAME. Tracing will not be configured."
+                XTRC=""
+              fi
+            else
+              XTRC=""
+            fi
+
             echo "Getting info from CSV..."
 
             SUB_NAME=$(oc get deployment ibm-appconnect-operator -n openshift-operators -o jsonpath='{.metadata.labels.olm\.owner}')
@@ -3935,7 +4263,12 @@ spec:
               INST_VER=${INST_VER} \
               INST_LIC=${INST_LIC} \
               sh > 15a-ace-is-kafka-email-instance.yaml
-            
+
+            if [ -n "$XTRC" ]; then
+              echo "Configuring End-to-End Monitoring for Integration Kafka Email..."
+              yq -i '.spec.configurations += [strenv(ACE_CONFIG_E2EM_CERT),strenv(ACE_CONFIG_E2EM_VAULT),strenv(ACE_CONFIG_E2EM_VAULT_KEY),strenv(ACE_CONFIG_E2EM_SERVER_CONF)]' 15a-ace-is-kafka-email-instance.yaml
+            fi
+
             echo "Deploying Integration KafkaEmail..."
             
             oc apply -f 15a-ace-is-kafka-email-instance.yaml -n $(params.ACE_NAMESPACE)
