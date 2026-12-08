@@ -376,7 +376,7 @@ spec:
           value: >-
             set -o xtrace
 
-            REPO_SIGNATURE="JGR-20261205-001"
+            REPO_SIGNATURE="JGR-20261207-001"
 
             echo "Setting up workspace for pipeline"
 
@@ -2142,6 +2142,16 @@ spec:
             else
               echo "wM Dev Portal Service $APIC_SVC_NAME already exists."
             fi
+
+            echo "Cleaning up temp files..."
+
+            rm -f PortalServiceList.json
+            
+            rm -f IntegrationList.json
+            
+            rm -f TLSClientProfileList.json
+            
+            rm -f apic-dev-portal-service.json            
         - name: VERSION
           value: latest
       runAfter:
