@@ -215,7 +215,7 @@ spec:
                       fi
                       if [[ "$(params.DEPLOY_EVENT_ENDPOINT_MANAGEMENT_DEMOS)" == "true" ]]; then
                           if [[ ! -z $(oc get deployment ibm-eem-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]] &&
-                            [[ ! -z $(oc get deployment eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]]; then
+                            [[ ! -z $(oc get deployment ibm-eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]]; then
                               if [[ ! -z "$(oc get eventendpointmanagement eem-demo-mgr -n $(params.CP4I_NAMESPACE) --no-headers --ignore-not-found)" ]] && 
                                 [[ ! -z "$(oc get eventstreams es-demo -n $(params.ES_NAMESPACE) --no-headers --ignore-not-found)" ]]; then
                                   if [[ ! -z "$(params.EEM_TOKEN)" ]]; then
@@ -567,7 +567,7 @@ spec:
           value: >-
             set -o xtrace
 
-            REPO_SIGNATURE="JGR-20261117-001"
+            REPO_SIGNATURE="JGR-20261205-001"
 
             echo "Setting up workspace for pipeline"
             
@@ -1119,7 +1119,7 @@ spec:
 
             echo "Checking if Event Streams operator is available."
             
-            if [[ -z $(oc get deployment eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]]; then 
+            if [[ -z $(oc get deployment ibm-eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]]; then 
                 echo "Skipping Event Streams instance configuration, Operator was not installed."
                 exit 0
             fi
@@ -1195,7 +1195,7 @@ spec:
           value: >-
             set -o xtrace
 
-            if [[ -z $(oc get deployment eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]]; then 
+            if [[ -z $(oc get deployment ibm-eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]]; then 
                 echo "Skipping Kafka Connect instance deployment, Operator was not installed."
                 exit 0
             fi
@@ -1231,7 +1231,7 @@ spec:
             
             esac
 
-            SUB_NAME=$(oc get deployment eventstreams-cluster-operator -n openshift-operators -o jsonpath='{.metadata.labels.olm\.owner}')
+            SUB_NAME=$(oc get deployment ibm-eventstreams-cluster-operator -n openshift-operators -o jsonpath='{.metadata.labels.olm\.owner}')
 
             ES_VERSION=$(oc get csv/$SUB_NAME -o json | jq -r '.spec.version')
           
@@ -1304,7 +1304,7 @@ spec:
           value: >-
             set -o xtrace
 
-            if [[ -z $(oc get deployment eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]]; then 
+            if [[ -z $(oc get deployment ibm-eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]]; then 
                 echo "Skipping Kafka Connectors deployment, Operator was not installed."
                 exit 0
             fi
@@ -1392,7 +1392,7 @@ spec:
           value: >-
             set -o xtrace
 
-            if [[ -z $(oc get deployment eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]]; then 
+            if [[ -z $(oc get deployment ibm-eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]]; then 
                 echo "Skipping Kafka Bridge instance configuration, Operator was not installed."
                 exit 0
             fi
@@ -1467,7 +1467,7 @@ spec:
           value: >-
             set -o xtrace
 
-            if [[ -z $(oc get deployment eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]]; then 
+            if [[ -z $(oc get deployment ibm-eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]]; then 
                 echo "Skipping APIC Analytics offload configuration, Operator was not installed."
                 exit 0
             fi
@@ -1581,7 +1581,7 @@ spec:
                 exit 0
             fi
 
-            if [[ -z $(oc get deployment eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]]; then 
+            if [[ -z $(oc get deployment ibm-eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]]; then 
                 echo "Skipping EEM instance configuration, Operator was not installed."
                 exit 0
             fi
@@ -2287,7 +2287,7 @@ spec:
           value: >-
             set -o xtrace
 
-            if [[ -z $(oc get deployment eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]]; then 
+            if [[ -z $(oc get deployment ibm-eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]]; then 
                 echo "Skipping MQ Kafka Connectors deployment, Operator was not installed."
                 exit 0
             fi
@@ -3780,7 +3780,7 @@ spec:
                 exit 0
             fi
 
-            if [[ -z $(oc get deployment eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]]; then 
+            if [[ -z $(oc get deployment ibm-eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]]; then 
                 echo "Skipping ACE ES configuration deployment, Operator was not installed."
                 exit 0
             fi
@@ -3903,13 +3903,13 @@ spec:
           values: ["true"]
       workspaces:
         - name: cp4i-ws
-    - name: ace-ir-instances-es
+    - name: ace-ir-instance-es
       params:
         - name: SCRIPT
           value: >-
             set -o xtrace
 
-            if [[ -z $(oc get deployment eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]]; then 
+            if [[ -z $(oc get deployment ibm-eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]]; then 
                 echo "Skipping ACE instance deployment, Operator was not installed."
                 exit 0
             fi
@@ -3993,38 +3993,272 @@ spec:
             $(params.ACE_NAMESPACE)  2>/dev/null; do sleep 30; done
 
             echo "Integration Server is deployed"
-
-            echo "Preparing integration manifests..."
-            
-            
-            echo "Deploying Integration MOCK..."
-
-            INST_NAME='jgr-mock-backend'
-
-            ( echo "cat <<EOF" ; cat instances/14-ace-is-mock-backend-instance.yaml ;) | \
-              INST_NAME=${INST_NAME} \
-              INST_VER=${INST_VER} \
-              INST_LIC=${INST_LIC} \
-              sh > 14-ace-is-mock-backend-instance.yaml
-
-            if [ -n "$XTRC" ]; then
-                echo "Configuring End-to-End Monitoring for Backend Integration..."
-                yq -i '.spec.configurations += [strenv(ACE_CONFIG_E2EM_CERT),strenv(ACE_CONFIG_E2EM_VAULT),strenv(ACE_CONFIG_E2EM_VAULT_KEY),strenv(ACE_CONFIG_E2EM_SERVER_CONF)]' 14-ace-is-mock-backend-instance.yaml
-            fi
-
-            oc apply -f 14-ace-is-mock-backend-instance.yaml -n $(params.ACE_NAMESPACE)
-
-            echo "Waiting for Integration Server to be deployed..."
-
-            while ! oc wait --for=jsonpath='{.status.phase}'=Ready
-            integrationruntimes/jgr-mock-backend -n
-            $(params.ACE_NAMESPACE)  2>/dev/null; do sleep 30; done
-
-            echo "Integration Server is deployed"            
         - name: VERSION
           value: latest
       runAfter:
         - ace-configurations-es
+      taskRef:
+        kind: Task
+        name: jgr-task-0.2
+      when:
+        - input: "$(tasks.setup-workspace.results.output)"
+          operator: in
+          values: ["true"]
+        - input: "$(tasks.check-cp4i-version.results.output)"
+          operator: in
+          values: ["SC2", "CD"]
+        - input: "$(params.DEPLOY_EVENT_STREAMS_DEMOS)"
+          operator: in
+          values: ["true"]
+        - input: "$(params.DEPLOY_ACE_DEMOS)"
+          operator: in
+          values: ["true"]
+      workspaces:
+        - name: cp4i-ws
+    - name: ace-configurations-pgsql
+      params:
+        - name: SCRIPT
+          value: >-
+            set -o xtrace
+
+            if [[ -z $(oc get deployment ibm-appconnect-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]]; then 
+                echo "Skipping ACE PGSQL configuration deployment, Operator was not installed."
+                exit 0
+            fi
+
+            if [[ -z $(oc get deployment ibm-eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]]; then 
+                echo "Skipping ACE PGSQL configuration deployment, Operator was not installed."
+                exit 0
+            fi
+
+            if [[ -z "$(oc get eventstreams es-demo -n $(params.ES_NAMESPACE) --no-headers --ignore-not-found)" ]]; then 
+                echo "Skipping ACE PGSQL configuration deployment, Instance was not deployed."
+                exit 0
+            fi
+
+            if [[ -z "$(oc get deployment pgsqldemo-pgbouncer -n pgsql --no-headers --ignore-not-found)" ]]; then 
+                echo "Skipping ACE PGSQL configuration deployment, Operator was not deployed."
+                exit 0
+            fi
+
+            if [[ -z "$(oc get PostgresCluster pgsqldemo -n pgsql --no-headers --ignore-not-found)" ]]; then 
+                echo "Skipping ACE PGSQL configuration deployment, Instance was not deployed."
+                exit 0
+            fi
+
+            cd workspace/cp4i-ws/cp4i-deployer-helper
+
+            CONFIG_NAME="ace-pgsql-odbc-ini"
+
+            if [[ ! -z "$(oc get configuration ${CONFIG_NAME} -n $(params.ACE_NAMESPACE) --no-headers --ignore-not-found)"  ]]; then
+                echo "Skipping ACE Configuration deployment, ${CONFIG_NAME} already exists."
+            else
+                CONFIG_TYPE="odbc"
+                CONFIG_NS=$(params.ACE_NAMESPACE)
+                CONFIG_DESCRIPTION="ODBC config to connect to PGSQL DB"
+                ACE_VER='ace-13'
+                echo "Preparing template..."
+                ( echo "cat <<EOF" ; cat templates/template-ace-pgsql-odbc.ini ;) | \
+                    ACE_VER=${ACE_VER} \
+                    sh > ace-pgsql-odbc.ini                
+                echo "Packaging Policy..."
+                CONFIG_DATA_BASE64=$(base64 -i ace-pgsql-odbc.ini | tr -d '\n')
+                ( echo "cat <<EOF" ; cat templates/template-ace-config-data.yaml ;) | \
+                    CONFIG_NAME=${CONFIG_NAME} \
+                    CONFIG_TYPE=${CONFIG_TYPE} \
+                    CONFIG_NS=${CONFIG_NS} \
+                    CONFIG_DESCRIPTION=${CONFIG_DESCRIPTION} \
+                    CONFIG_DATA_BASE64=${CONFIG_DATA_BASE64} \
+                    sh > ace-config-pgsql-odbc-ini.yaml
+                echo "Creating ACE Configuration..."
+                oc apply -f ace-config-pgsql-odbc-ini.yaml
+                oc -n tools label configuration ace-pgsql-odbc-ini assembly.integration.ibm.com/tools.jgr-demo=true
+                echo "Cleaning up temp files..."
+                rm -f ace-pgsql-odbc.ini
+                rm -f ace-config-pgsql-odbc-ini.yaml
+                echo "PGSQL ODBC Configuration has been created."                
+            fi
+
+            PGSQL_INST_NAME='pgsqldemo'
+
+            PGSQL_NS='pgsql'
+
+            PGSQL_USER_NAME='demouser'
+
+            PGSQL_USER_PWD=$(oc get secret ${PGSQL_INST_NAME}-pguser-${PGSQL_USER_NAME} -n ${PGSQL_NS} -o jsonpath='{.data.password}' | base64 -d)
+
+            cat <<EOF >ace-setdbparms-data-pgsql.txt
+
+            odbc::pgsqldemo $PGSQL_USER_NAME $PGSQL_USER_PWD
+            
+            EOF
+
+            CONFIG_NAME="ace-pgsql-db-secid"
+            
+            if [[ ! -z "$(oc get configuration ${CONFIG_NAME} -n $(params.ACE_NAMESPACE) --no-headers --ignore-not-found)"  ]]; then
+                echo "Skipping ACE Configuration deployment, ${CONFIG_NAME} already exists."
+            else
+                CONFIG_NAME="ace-pgsql-db-secid"
+                CONFIG_TYPE="setdbparms"
+                CONFIG_DESCRIPTION="Credentials to connect to PGSQL DB"
+                CONFIG_DATA_BASE64=$(base64 -i ace-setdbparms-data-pgsql.txt | tr -d '\n')
+                ( echo "cat <<EOF" ; cat templates/template-ace-config-data.yaml ;) | \
+                    CONFIG_NAME=${CONFIG_NAME} \
+                    CONFIG_TYPE=${CONFIG_TYPE} \
+                    CONFIG_NS=${CONFIG_NS} \
+                    CONFIG_DESCRIPTION=${CONFIG_DESCRIPTION} \
+                    CONFIG_DATA_BASE64=${CONFIG_DATA_BASE64} \
+                    sh > ace-config-setdbparms-pgsql.yaml
+                echo "Creating ACE Configuration..."
+                oc apply -f ace-config-setdbparms-pgsql.yaml
+                oc -n tools label configuration ace-pgsql-db-secid assembly.integration.ibm.com/tools.jgr-demo=true
+                echo "Cleaning up temp files..."
+                rm -f ace-setdbparms-data-pgsql.txt
+                rm -f ace-config-setdbparms-pgsql.yaml
+                echo "SetDBParms Configuration for PGSQL DB has been created."
+            fi
+        - name: VERSION
+          value: latest
+      runAfter:
+        - ace-ir-instance-es
+      taskRef:
+        kind: Task
+        name: jgr-task-0.2
+      when:
+        - input: "$(tasks.setup-workspace.results.output)"
+          operator: in
+          values: ["true"]
+        - input: "$(tasks.check-cp4i-version.results.output)"
+          operator: in
+          values: ["SC2", "CD"]
+        - input: "$(params.DEPLOY_EVENT_STREAMS_DEMOS)"
+          operator: in
+          values: ["true"]
+        - input: "$(params.DEPLOY_ACE_DEMOS)"
+          operator: in
+          values: ["true"]
+        - input: "$(params.DEPLOY_EA_POSTGRESQL_OPERATOR)"
+          operator: in
+          values: ["true"]
+        - input: "$(params.DEPLOY_EA_POSTGRESQL)"
+          operator: in
+          values: ["true"]          
+      workspaces:
+        - name: cp4i-ws
+    - name: ace-ir-instance-pgsql
+      params:
+        - name: SCRIPT
+          value: >-
+            set -o xtrace
+
+            if [[ -z $(oc get deployment ibm-eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]]; then 
+                echo "Skipping ACE instance deployment, Operator was not installed."
+                exit 0
+            fi
+
+            if [[ -z "$(oc get eventstreams es-demo -n $(params.ES_NAMESPACE) --no-headers --ignore-not-found)" ]]; then 
+                echo "Skipping ACE instance deployment, Instance was not deployed."
+                exit 0
+            fi
+
+            if [[ -z $(oc get deployment ibm-appconnect-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]]; then 
+                echo "Skipping ACE instance deployment, Operator was not installed."
+                exit 0
+            fi
+
+            cd workspace/cp4i-ws/cp4i-deployer-helper
+
+            NS_NAME=$(params.ACE_NAMESPACE)
+
+            export ACE_CONFIG_E2EM_CERT='e2em-ca-cert'
+
+            export ACE_CONFIG_E2EM_VAULT='e2em-vault'
+            
+            export ACE_CONFIG_E2EM_VAULT_KEY='e2em-vault-key'
+            
+            export ACE_CONFIG_E2EM_SERVER_CONF='e2em-server-conf-override'
+
+            if [[ "$(params.ENABLE_E2E_MON)" == "true" ]]; then
+              XTRC="true"
+              echo "Validating E2EM Configurations..."
+              if [[ -z "$(oc get configuration $ACE_CONFIG_E2EM_CERT -n $NS_NAME --no-headers --ignore-not-found)" ]]; then
+                echo "ERROR: Configuration $ACE_CONFIG_E2EM_CERT is not defined in namespace $NS_NAME. Tracing will not be configured."
+                XTRC=""
+              fi
+              if [[ -z "$(oc get configuration $ACE_CONFIG_E2EM_VAULT -n $NS_NAME --no-headers --ignore-not-found)" ]]; then
+                echo "ERROR: Configuration $ACE_CONFIG_E2EM_VAULT is not defined in namespace $NS_NAME. Tracing will not be configured."
+                XTRC=""
+              fi
+              if [[ -z "$(oc get configuration $ACE_CONFIG_E2EM_VAULT_KEY -n $NS_NAME --no-headers --ignore-not-found)" ]]; then
+                echo "ERROR: Configuration $ACE_CONFIG_E2EM_VAULT_KEY is not defined in namespace $NS_NAME. Tracing will not be configured."
+                XTRC=""
+              fi
+              if [[ -z "$(oc get configuration $ACE_CONFIG_E2EM_SERVER_CONF -n $NS_NAME --no-headers --ignore-not-found)" ]]; then
+                echo "ERROR: Configuration $ACE_CONFIG_E2EM_SERVER_CONF is not defined in namespace $NS_NAME. Tracing will not be configured."
+                XTRC=""
+              fi
+            else
+              XTRC=""
+            fi
+            
+            ACE_CONFIG_PGSQL_ODBC="ace-pgsql-odbc-ini"
+
+            ACE_CONFIG_PGSQL_SECID="ace-pgsql-db-secid"
+
+            if [[ $(params.DEPLOY_EA_POSTGRESQL_OPERATOR) == 'true' ]] ||
+              [[ $(params.DEPLOY_EA_POSTGRESQL) == 'true ' ]]; then
+              if [[ -n "$(oc get configuration $ACE_CONFIG_PGSQL_ODBC -n $NS_NAME --no-headers --ignore-not-found)" ]] ||
+                [[ -n "$(oc get configuration $ACE_CONFIG_PGSQL_SECID -n $NS_NAME --no-headers --ignore-not-found)" ]]; then
+                echo "Using manifest with PostgreSQL backend..."
+                INST_NAME='jgr-pgsql-backend'
+                INST_TEMPLATE='instances/14-ace-is-pgsql-backend-instance.yaml'
+              else
+                echo "Using manifest with mock backend..."
+                INST_NAME='jgr-mock-backend'
+                INST_TEMPLATE='instances/14-ace-is-mock-backend-instance.yaml'
+              fi
+            else
+              echo "Using manifest with mock backend..."
+              INST_NAME='jgr-mock-backend'
+              INST_TEMPLATE='instances/14-ace-is-mock-backend-instance.yaml'
+            fi
+
+            echo "Getting info from CSV..."
+
+            SUB_NAME=$(oc get deployment ibm-appconnect-operator -n openshift-operators -o jsonpath='{.metadata.labels.olm\.owner}')
+            
+            INST_VER=$(oc get csv $SUB_NAME -n openshift-operators -o json | jq -r '.metadata.annotations."alm-examples" | fromjson | [.[] | select(.kind == "IntegrationRuntime")] | .[] | select(.metadata.name == "ir-01-quickstart") | .spec.version')
+            
+            INST_LIC=$(oc get csv $SUB_NAME -n openshift-operators -o json | jq -r '.metadata.annotations."alm-examples" | fromjson | [.[] | select(.kind == "IntegrationRuntime")] | .[] | select(.metadata.name == "ir-01-quickstart") | .spec.license.license')
+
+            echo "Preparing integration manifests..."
+
+            ( echo "cat <<EOF" ; cat ${INST_TEMPLATE} ;) | \
+              INST_NAME=${INST_NAME} \
+              INST_VER=${INST_VER} \
+              INST_LIC=${INST_LIC} \
+              sh > 14-ace-is-backend-instance.yaml
+
+            if [ -n "$XTRC" ]; then
+                echo "Configuring End-to-End Monitoring for Integration MQFWD EVENT..."
+                yq -i '.spec.configurations += [strenv(ACE_CONFIG_E2EM_CERT),strenv(ACE_CONFIG_E2EM_VAULT),strenv(ACE_CONFIG_E2EM_VAULT_KEY),strenv(ACE_CONFIG_E2EM_SERVER_CONF)]' 14-ace-is-backend-instance.yaml
+            fi
+
+            echo "Deploying ACE Integration Server Backend instance $INST_NAME..."
+            
+            oc apply -f 14-ace-is-backend-instance.yaml -n $NS_NAME
+
+            echo "Waiting for Integration Server to be deployed..."
+
+            while ! oc wait --for=jsonpath='{.status.phase}'=Ready
+            integrationruntimes/$INST_NAME -n
+            $NS_NAME  2>/dev/null; do sleep 30; done
+
+            echo "Integration Server is deployed"   
+        - name: VERSION
+          value: latest
+      runAfter:
+        - ace-configurations-pgsql
       taskRef:
         kind: Task
         name: jgr-task-0.2
@@ -4091,7 +4325,7 @@ spec:
         - name: VERSION
           value: latest
       runAfter:
-        - ace-ir-instances-es
+        - ace-ir-instance-pgsql
       taskRef:
         kind: Task
         name: jgr-task-0.2
@@ -4648,7 +4882,7 @@ spec:
                   [[ "$(params.DEPLOY_EVENT_ENDPOINT_MANAGEMENT_DEMOS)" == "true" ]]; then
                     if [[ ! -z $(oc get deployment ibm-eem-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]] &&
                       [[ ! -z "$(oc get eventendpointmanagement eem-demo-mgr -n $(params.CP4I_NAMESPACE) --no-headers --ignore-not-found)" ]] &&
-                      [[ ! -z $(oc get deployment eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]] &&
+                      [[ ! -z $(oc get deployment ibm-eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]] &&
                       [[ ! -z "$(oc get eventstreams es-demo -n $(params.ES_NAMESPACE) --no-headers --ignore-not-found)" ]] &&
                       [[ "$(tasks.apic-validate-eem-gtwy-config.results.output)" == "true" ]]; then 
                         if [[ -f cp4i-deployer-helper/artifacts/cp4i-es-demo-topic.yaml ]] &&
@@ -4849,7 +5083,7 @@ spec:
                   [[ "$(params.DEPLOY_EVENT_ENDPOINT_MANAGEMENT_DEMOS)" == "true" ]]; then
                     if [[ ! -z $(oc get deployment ibm-eem-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]] &&
                       [[ ! -z "$(oc get eventendpointmanagement eem-demo-mgr -n $(params.CP4I_NAMESPACE) --no-headers --ignore-not-found)" ]] &&
-                      [[ ! -z $(oc get deployment eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]] &&
+                      [[ ! -z $(oc get deployment ibm-eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]] &&
                       [[ ! -z "$(oc get eventstreams es-demo -n $(params.ES_NAMESPACE) --no-headers --ignore-not-found)" ]] &&
                       [[ "$(tasks.apic-validate-eem-gtwy-config.results.output)" == "true" ]]; then 
                         echo "Updating Catalogs with EEM Gateway..."
@@ -5306,7 +5540,7 @@ spec:
                [[ "$(params.DEPLOY_EVENT_ENDPOINT_MANAGEMENT_DEMOS)" == "true" ]]; then 
                 if [[ ! -z $(oc get deployment ibm-eem-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]] &&
                    [[ ! -z "$(oc get eventendpointmanagement eem-demo-mgr -n $(params.CP4I_NAMESPACE) --no-headers --ignore-not-found)" ]] &&
-                   [[ ! -z $(oc get deployment eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]] &&
+                   [[ ! -z $(oc get deployment ibm-eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]] &&
                    [[ ! -z "$(oc get eventstreams es-demo -n $(params.ES_NAMESPACE) --no-headers --ignore-not-found)" ]] &&
                    [[ "$(tasks.apic-validate-eem-gtwy-config.results.output)" == "true" ]]; then 
                     echo "Preparing Subscription File"
@@ -5730,7 +5964,7 @@ spec:
                 rm -f apic-engagement-rule.yaml            
             fi
 
-            if [[ -z $(oc get deployment eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]]; then 
+            if [[ -z $(oc get deployment ibm-eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}') ]]; then 
                 echo "Skipping APIC configuration with Kafka, Event Streams Operator was not installed."
             else
                 if [[ -z "$(oc get eventstreams es-demo -n $(params.ES_NAMESPACE) --no-headers --ignore-not-found)" ]]; then 

@@ -221,7 +221,7 @@ spec:
       description: File Storage Class for Cluster
       type: string
     - name: EEM_APIC_INT
-      default: 'false'
+      default: 'true'
       description: EEM integration with APIC flag
       type: string
     - name: EA_WATSONX
@@ -376,7 +376,7 @@ spec:
           value: >-
             set -o xtrace
 
-            REPO_SIGNATURE="JGR-20261117-001"
+            REPO_SIGNATURE="JGR-20261205-001"
 
             echo "Setting up workspace for pipeline"
 
@@ -3235,7 +3235,7 @@ spec:
             
             SUB_NAME=''
             
-            while [ -z "$SUB_NAME" ]; do sleep 5; SUB_NAME=$(oc get deployment eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}'); done
+            while [ -z "$SUB_NAME" ]; do sleep 5; SUB_NAME=$(oc get deployment ibm-eventstreams-cluster-operator -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}'); done
 
             echo "Operator: " $SUB_NAME
 
@@ -3276,7 +3276,7 @@ spec:
 
             echo "Getting info from CSV..."
 
-            SUB_NAME=$(oc get deployment eventstreams-cluster-operator -n openshift-operators -o jsonpath='{.metadata.labels.olm\.owner}')
+            SUB_NAME=$(oc get deployment ibm-eventstreams-cluster-operator -n openshift-operators -o jsonpath='{.metadata.labels.olm\.owner}')
 
             INST_LIC=$(oc get csv $SUB_NAME -o json | jq -r '.metadata.annotations."alm-examples" | fromjson | [.[] | select(.kind == "EventStreams")] | .[] | select(.metadata.name == "light-insec") | .spec.license.license')
 
@@ -3655,7 +3655,7 @@ spec:
           values: ["true"]
       workspaces:
         - name: cp4i-ws
-    - name: eem-integration-apic-step1
+    - name: eem-integration-apic-wm-devportal
       params:
         - name: SCRIPT
           value: >-
@@ -3675,116 +3675,49 @@ spec:
                 exit 0
             fi
 
-            cd workspace/cp4i-ws
+            cd workspace/cp4i-ws/cp4i-deployer-helper
 
-            echo "Setting flag for apic cli."
+            EEM_INST_NAME='eem-demo-mgr'
 
-            APIC_CLI_FLAG=""
-
-            #if [ "$(params.CP4I_VERSION)" = "SC2" ]; then 
+            EEM_NAMESPACE=$(params.CP4I_NAMESPACE)
             
-            APIC_CLI_FLAG="--insecure-skip-tls-verify"
+            DEV_PORTAL_INST_NAME='dev-portal-demo'
             
-            #fi
-
-            ./apic --accept-license --live-help=false $APIC_CLI_FLAG
-
-            APIC_INST_NAME='apim-demo'
-
-            APIC_REALM='admin/default-idp-1'
-
-            APIC_ADMIN_USER='admin'
-
-            APIC_ADMIN_ORG='admin'
-
-            APIC_JWKS_URL=$(oc get apiconnectcluster $APIC_INST_NAME -n $(params.CP4I_NAMESPACE) -ojsonpath='{.status.endpoints[?(@.name=="jwksUrl")].uri}')
-
-            APIC_PLATFORM_API=$(oc get apiconnectcluster $APIC_INST_NAME -n $(params.CP4I_NAMESPACE) -ojsonpath='{.status.endpoints[?(@.name=="platformApi")].uri}' | cut -b 9- | cut -d/ -f1)
-
-            echo -n | openssl s_client -connect $APIC_PLATFORM_API:443 -servername $APIC_PLATFORM_API -showcerts | openssl x509 > ${APIC_INST_NAME}-platform-api.pem
-
-            if [[ $(oc get secrets -n $(params.CP4I_NAMESPACE) | grep ${APIC_INST_NAME}-cpd | wc -l) -eq 0 ]]; then
-                echo "Creating Secret for EEM Gateway Service..."
-                oc create secret generic ${APIC_INST_NAME}-cpd --from-file=ca.crt=./${APIC_INST_NAME}-platform-api.pem -n $(params.CP4I_NAMESPACE)
-            else    
-                echo "Secret for EEM Gateway Service already exists."
-            fi 
-
-            oc get EventEndpointManagement eem-demo-mgr -n $(params.CP4I_NAMESPACE) -o json \
-              | jq --arg APIC_INST_NAME $APIC_INST_NAME \
-                  --arg APIC_JWKS_URL $APIC_JWKS_URL \
-              '.spec.manager.apic.jwks += {"endpoint": ($APIC_JWKS_URL)} | 
-              .spec.manager.apic += {"clientSubjectDN":"CN=ingress-ca"} | 
-              .spec.manager.tls += {"trustedCertificates":[{"certificate":"ca.crt","secretName":($APIC_INST_NAME + "-cpd")}]}' \
-              | oc apply -f -
-
-            oc get secret ${APIC_INST_NAME}-ingress-ca -n $(params.CP4I_NAMESPACE) -o jsonpath="{.data.ca\.crt}" | base64 -d > ${APIC_INST_NAME}-ca.pem
-
-            oc get secret ${APIC_INST_NAME}-ingress-ca -n $(params.CP4I_NAMESPACE) -o jsonpath="{.data.tls\.crt}" | base64 -d > ${APIC_INST_NAME}-tls-crt.pem
-
-            oc get secret ${APIC_INST_NAME}-ingress-ca -n $(params.CP4I_NAMESPACE) -o jsonpath="{.data.tls\.key}" | base64 -d > ${APIC_INST_NAME}-tls-key.pem
-
-            APIC_MGMT_SERVER=$(oc get route "${APIC_INST_NAME}-mgmt-platform-api" -n $(params.CP4I_NAMESPACE) -o jsonpath="{.spec.host}")
-
-            APIC_ADMIN_PWD=$(oc get secret "${APIC_INST_NAME}-mgmt-admin-pass" -n $(params.CP4I_NAMESPACE) -o jsonpath="{.data.password}"| base64 -d)
-
-            echo "Login to APIC with CMC Admin User..."
-
-            ./apic client-creds:clear $APIC_CLI_FLAG
-
-            ./apic login $APIC_CLI_FLAG --server $APIC_MGMT_SERVER --realm $APIC_REALM -u $APIC_ADMIN_USER -p $APIC_ADMIN_PWD
-
-            cat $APIC_INST_NAME-tls-crt.pem $APIC_INST_NAME-tls-key.pem > $APIC_INST_NAME-tls-combined.pem
-
-            APIC_CERT=$(awk 'NF {sub(/\r/, ""); printf "%s\\n",$0;}' $APIC_INST_NAME-tls-combined.pem)
-
-            ( echo "cat <<EOF" ; cat cp4i-deployer-helper/templates/template-eem-apic-keystore.json ;) | \
-                APIC_INST_NAME=${APIC_INST_NAME} \
-                APIC_CERT=${APIC_CERT} \
-                sh > eem-apic-keystore.json
-
-            KEYS_LIST=$(./apic keystores:list $APIC_CLI_FLAG --server $APIC_MGMT_SERVER --org $APIC_ADMIN_ORG | awk '$1 == "eem-keystore" { ++count } END { print count }')
-
-            if [[ -z $KEYS_LIST ]]; then 
-                echo "Creating KeyStore for EEM Gateway Service..."
-                ./apic keystores:create $APIC_CLI_FLAG --server $APIC_MGMT_SERVER --org $APIC_ADMIN_ORG --format json eem-apic-keystore.json
-            else
-                echo "KeyStore for EEM Gateway Service already exists."            
-            fi
-
-            APIC_CERT=$(awk 'NF {sub(/\r/, ""); printf "%s\\n",$0;}' $APIC_INST_NAME-ca.pem)
-
-            ( echo "cat <<EOF" ; cat cp4i-deployer-helper/templates/template-eem-apic-truststore.json ;) | \
-                APIC_INST_NAME=${APIC_INST_NAME} \
-                APIC_CERT=${APIC_CERT} \
-                sh > eem-apic-truststore.json
-
-            KEYS_LIST=$(./apic truststores:list $APIC_CLI_FLAG --server $APIC_MGMT_SERVER --org $APIC_ADMIN_ORG | awk '$1 == "eem-truststore" { ++count } END { print count }')
-
-            if [[ -z $KEYS_LIST ]]; then 
-                echo "Creating TrustStore for EEM Gateway Service..."
-                ./apic truststores:create $APIC_CLI_FLAG --server $APIC_MGMT_SERVER --org $APIC_ADMIN_ORG --format json eem-apic-truststore.json
-            else            
-                echo "TrustStore for EEM Gateway Service already exists."
-            fi
+            DEV_PORTAL_NAMESPACE=$(params.CP4I_NAMESPACE)
             
-            KEYSTORE_URL=$(./apic keystores:get eem-keystore $APIC_CLI_FLAG --server $APIC_MGMT_SERVER --org $APIC_ADMIN_ORG | awk '{print$3}')
+            APIC_MGMT_INST_NAME='apim-demo-mgmt'
 
-            TRUSTSTORE_URL=$(./apic truststores:get eem-truststore $APIC_CLI_FLAG --server $APIC_MGMT_SERVER --org $APIC_ADMIN_ORG | awk '{print$3}')
+            echo "Creating secret with Dev Portal credentials..."
 
-            ( echo "cat <<EOF" ; cat cp4i-deployer-helper/templates/template-eem-apic-tls-client-profile.json ;) | \
-                KEYSTORE_URL=${KEYSTORE_URL} \
-                TRUSTSTORE_URL=${TRUSTSTORE_URL} \
-                sh > eem-apic-tls-client-profile.json
-
-            TLSCPS_LIST=$(./apic tls-client-profiles:list-all $APIC_CLI_FLAG --server $APIC_MGMT_SERVER --org $APIC_ADMIN_ORG | awk '$1 == "eem-tls-client-profile:1.0.0" { ++count } END { print count }')
+            DEV_PORTAL_PWD=$(oc get secret $DEV_PORTAL_INST_NAME-admin-secret -n $DEV_PORTAL_NAMESPACE -o jsonpath={.data.password} | base64 -d)
             
-            if [[ -z $TLSCPS_LIST ]]; then 
-                echo "Creating TLS Client Profile for EEM Gateway Service..."
-                ./apic tls-client-profiles:create $APIC_CLI_FLAG --server $APIC_MGMT_SERVER --org $APIC_ADMIN_ORG --format json eem-apic-tls-client-profile.json
-            else
-                echo "TLS Client Profile for EEM Gateway Service already exists."
-            fi
+            oc create secret generic devportal-api-secret -n $EEM_NAMESPACE --from-literal="key"="Administrator:$DEV_PORTAL_PWD"
+
+            echo "Creating secret with Dev Portal TLS Certificate..."
+
+            oc get secret $APIC_MGMT_INST_NAME-devportal-admin-client -n $DEV_PORTAL_NAMESPACE -o yaml > devportal-admin-client.yaml
+
+            yq -i 'del(.metadata.annotations, .metadata.labels, .metadata.creationTimestamp, .metadata.namespace, .metadata.resourceVersion, .metadata.uid) | .metadata.name = "devportal-ca"' devportal-admin-client.yaml
+            
+            oc apply -f devportal-admin-client.yaml -n $EEM_NAMESPACE
+
+            echo "Patching EEM with APIC Dev Portal Configuration..."
+
+            DEV_PORTAL_URL=$(oc get DevPortalCluster $DEV_PORTAL_INST_NAME -n $DEV_PORTAL_NAMESPACE -o jsonpath='{.status.endpoints[?(@.name=="devportalWeb")].uri}')
+            
+            DEV_PORTAL_URL=${DEV_PORTAL_URL%/}
+            
+            ( echo "cat <<EOF" ; cat templates/template-eem-dev-portal-config.yaml ;) | \
+                DEV_PORTAL_UI_URL=${DEV_PORTAL_URL} \
+                sh > eem-dev-portal-config.yaml
+            
+            oc patch EventEndpointManagement $EEM_INST_NAME -n $EEM_NAMESPACE --type=merge --patch-file eem-dev-portal-config.yaml
+
+            echo "Waiting for eem manager instance to be ready..."
+
+            while ! oc wait --for=jsonpath='{.status.phase}'=Running
+            eventendpointmanagement/$EEM_INST_NAME -n
+            $EEM_NAMESPACE 2>/dev/null; do sleep 30; done
 
             echo "Event Endpoint Manager has been registered with APIC"
         - name: VERSION
@@ -3882,7 +3815,7 @@ spec:
         - name: VERSION
           value: latest
       runAfter:
-        - eem-integration-apic-step1
+        - eem-integration-apic-wm-devportal
       taskRef:
         kind: Task
         name: jgr-task-0.2
@@ -4942,124 +4875,6 @@ spec:
           operator: in
           values: ["true"]
         - input: "$(params.DEPLOY_EVENT_PROCESSING)"
-          operator: in
-          values: ["true"]
-        - input: "$(params.DEPLOY_PLATFORM_UI)"
-          operator: in
-          values: ["true"]
-      workspaces:
-        - name: cp4i-ws
-    - name: eem-integration-apic-step2
-      params:
-        - name: SCRIPT
-          value: >-
-            set -o xtrace
-
-            if [[ "$(params.DEPLOY_API_CONNECT)" == "true" ]]; then
-                if [[ "$(params.DEPLOY_API_CONNECT_OPERATOR)" == "true" ]]; then
-                    echo "API Connect instance available for configuration"
-                else
-                    echo "Skipping event endpoint management instance configuration."
-                    echo "API Connect operator was not installed."
-                    exit 0
-                fi
-            else
-                echo "Skipping event endpoint management instance configuration."
-                echo "API Connect instance was not deployed"
-                exit 0
-            fi
-
-            cd workspace/cp4i-ws
-
-            echo "Setting flag for apic cli."
-
-            APIC_CLI_FLAG=""
-
-            #if [ "$(params.CP4I_VERSION)" = "SC2" ]; then 
-            
-            APIC_CLI_FLAG="--insecure-skip-tls-verify"
-            
-            #fi
-            
-            ./apic --accept-license --live-help=false $APIC_CLI_FLAG
-
-            APIC_INST_NAME='apim-demo'
-
-            APIC_REALM='admin/default-idp-1'
-
-            APIC_ADMIN_USER='admin'
-
-            APIC_ADMIN_ORG='admin'
-
-            APIC_AVAILABILITY_ZONE='availability-zone-default'
-
-            EEM_MANAGER_INST_NAME='eem-demo-mgr'
-
-            EEM_GATEWAY_INST_NAME='eem-demo-gw'
-
-            APIC_MGMT_SERVER=$(oc get route "${APIC_INST_NAME}-mgmt-platform-api" -n $(params.CP4I_NAMESPACE) -o jsonpath="{.spec.host}")
-
-            APIC_ADMIN_PWD=$(oc get secret "${APIC_INST_NAME}-mgmt-admin-pass" -n $(params.CP4I_NAMESPACE) -o jsonpath="{.data.password}"| base64 -d)
-
-            echo "Login to APIC with CMC Admin User..."
-
-            ./apic client-creds:clear $APIC_CLI_FLAG
-
-            ./apic login $APIC_CLI_FLAG --server $APIC_MGMT_SERVER --realm $APIC_REALM -u $APIC_ADMIN_USER -p $APIC_ADMIN_PWD
-
-            echo "Registering the event gateway..."
-
-            EEM_MANAGER_APIC_HOST=$(oc get route $EEM_MANAGER_INST_NAME-ibm-eem-apic -n $(params.CP4I_NAMESPACE) --template='{{ .spec.host }}')
-
-            EEM_GATEWAY_RT_HOST=$(oc get route $EEM_GATEWAY_INST_NAME-ibm-egw-rt -n $(params.CP4I_NAMESPACE) -o jsonpath='{.status.ingress[?(@.routerName=="default")].host}')
-
-            APIC_INST_NAME_TLS_CLIENT_PROFILE_URL=$(./apic tls-client-profiles:list-all $APIC_CLI_FLAG --server $APIC_MGMT_SERVER --org $APIC_ADMIN_ORG  | grep eem-tls-client-profile | awk '{print$2}')
-
-            DEFAULT_TLS_SERVER_PROFILE_URL=$(./apic tls-server-profiles:list-all $APIC_CLI_FLAG --server $APIC_MGMT_SERVER --org $APIC_ADMIN_ORG | grep tls-server-profile-default | awk '{print$2}')
-
-            echo "Getting event-gateway service integration_url..."
-
-            INTEGRATION_URL=$(./apic integrations:get event-gateway --subcollection gateway-service $APIC_CLI_FLAG --server $APIC_MGMT_SERVER --format json --fields url | awk '{print$3}')
-
-            ( echo "cat <<EOF" ; cat cp4i-deployer-helper/templates/template-eem-apic-event-gateway.json ;) | \
-                EEM_MANAGER_APIC_HOST=${EEM_MANAGER_APIC_HOST} \
-                EEM_GATEWAY_RT_HOST=${EEM_GATEWAY_RT_HOST} \
-                APIC_INST_NAME_TLS_CLIENT_PROFILE_URL=${APIC_INST_NAME_TLS_CLIENT_PROFILE_URL} \
-                DEFAULT_TLS_SERVER_PROFILE_URL=${DEFAULT_TLS_SERVER_PROFILE_URL} \
-                INTEGRATION_URL=${INTEGRATION_URL} \
-                sh > eem-apic-event-gateway.json
-
-            GTWYSVCS_LIST=$(./apic gateway-services:list $APIC_CLI_FLAG --server $APIC_MGMT_SERVER --org $APIC_ADMIN_ORG --availability-zone $APIC_AVAILABILITY_ZONE | awk '$1 == "eem-gateway-service" { ++count } END { print count }')
-            
-            if [[ -z $GTWYSVCS_LIST ]]; then 
-                echo "Creating Gateway Service for EEM..."
-                ./apic gateway-services:create $APIC_CLI_FLAG --server $APIC_MGMT_SERVER --availability-zone $APIC_AVAILABILITY_ZONE --org $APIC_ADMIN_ORG --format json eem-apic-event-gateway.json
-            else
-                echo "Gateway Service for EEM already exists."
-            fi
-
-            echo "EEM Gateway is configured"
-        - name: VERSION
-          value: latest
-      runAfter:
-        - event-processing-instance-sec-config
-      taskRef:
-        kind: Task
-        name: jgr-task-0.2
-      when:
-        - input: "$(params.CP4I_VERSION)"
-          operator: in
-          values: ["SC2", "CD"]
-        - input: "$(tasks.setup-workspace.results.output)"
-          operator: in
-          values: ["true"]
-        - input: "$(params.DEPLOY_EVENT_ENDPOINT_MANAGEMENT_OPERATOR)"
-          operator: in
-          values: ["true"]
-        - input: "$(params.DEPLOY_EVENT_ENDPOINT_MANAGEMENT)"
-          operator: in
-          values: ["true"]
-        - input: "$(params.EEM_APIC_INT)"
           operator: in
           values: ["true"]
         - input: "$(params.DEPLOY_PLATFORM_UI)"
