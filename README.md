@@ -120,6 +120,7 @@ Note the core deployment does not include the extra demo assets like App Connect
 Then run the following two commands once the previous pipeline run has completed successfully. In the command I'm enabling integration between APIC and EEM using parameter *EEM_APIC_INT*, if you do not need to demo this functionality simply remove that line. The command also enables some extra WatsonX assets with parameter *EA_WATSONX*, but they rely on BAM that was deprecated recently, so even though you can deploy them, you won't be able to use them until an alternative is found, if you do not want to enable those assets remove that line.
 
 ```
+oc apply -f resources/jgr-ace-task.yaml
 oc apply -f resources/pipeline2.yaml
 tkn pipeline start cp4i-config \
     --namespace default \
