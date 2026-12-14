@@ -279,9 +279,6 @@ spec:
     - name: IBM_ENTITLEMENT_KEY_ID
       default: a65ac528-bbca-1425-8d07-fde9e2f1ff70
       type: string
-    - name: PERSONAL_ENTITLEMENT_KEY
-      description: Personal Entitlement Key
-      type: string
     - name: DEPLOY_PLATFORM_UI
       default: 'true'
       description: Deploy platform UI
@@ -653,6 +650,24 @@ spec:
         - input: "$(tasks.setup-workspace.results.output)"
           operator: in
           values: ["true"]
+    - name: get-entitlement-key
+      params:
+        - name: KEY_ID
+          value: $(params.IBM_ENTITLEMENT_KEY_ID)
+        - name: SECRETS_MANAGER_ENDPOINT_URL
+          value: $(params.IBM_SECRETS_MANAGER_ENDPOINT)
+      runAfter:
+        - create-cp4i-base-namespaces
+      taskRef:
+        kind: Task
+        name: ibmcloud-secrets-manager-get
+      when:
+        - input: "$(params.CP4I_VERSION)"
+          operator: in
+          values: ["SC2", "CD"]
+        - input: "$(tasks.setup-workspace.results.output)"
+          operator: in
+          values: ["true"]
     - name: create-ibm-entitlement-key
       params:
         - name: SCRIPT
@@ -669,7 +684,7 @@ spec:
                     username=$(oc get secret ibm-entitlement-key -n $NS -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq -r '.auths."cp.icr.io".username')
                     password=$(oc get secret ibm-entitlement-key -n $NS -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq -r '.auths."cp.icr.io".password')
 
-                    if [[ "$username" == "cp" ]] && [[ "$password" == "$(params.PERSONAL_ENTITLEMENT_KEY)" ]]; then
+                    if [[ "$username" == "cp" ]] && [[ "$password" == "$(tasks.get-entitlement-key.results.secret-value)" ]]; then
                         echo "Secret ibm-entitlement-key was already created. Skipping secret creation"
                         exit 0
                     else
@@ -679,7 +694,7 @@ spec:
                         echo "Creating new ibm-entitlement-key secret"
                         oc create secret docker-registry ibm-entitlement-key \
                             --docker-username=cp \
-                            --docker-password=$(params.PERSONAL_ENTITLEMENT_KEY) \
+                            --docker-password=$(tasks.get-entitlement-key.results.secret-value) \
                             --docker-server=cp.icr.io \
                             --namespace=$NS
                     fi
@@ -687,7 +702,7 @@ spec:
                     echo "Creating new ibm-entitlement-key secret"
                     oc create secret docker-registry ibm-entitlement-key \
                         --docker-username=cp \
-                        --docker-password=$(params.PERSONAL_ENTITLEMENT_KEY) \
+                        --docker-password=$(tasks.get-entitlement-key.results.secret-value) \
                         --docker-server=cp.icr.io \
                         --namespace=$NS
                 fi
@@ -696,7 +711,7 @@ spec:
         - name: VERSION
           value: latest
       runAfter:
-        - create-cp4i-base-namespaces
+        - get-entitlement-key
       taskRef:
         kind: Task
         name: jgr-task-0.2
@@ -2151,7 +2166,7 @@ spec:
             
             rm -f TLSClientProfileList.json
             
-            rm -f apic-dev-portal-service.json            
+            rm -f apic-dev-portal-service.json 
         - name: VERSION
           value: latest
       runAfter:
@@ -3690,7 +3705,7 @@ spec:
             EEM_INST_NAME='eem-demo-mgr'
 
             EEM_NAMESPACE=$(params.CP4I_NAMESPACE)
-            
+
             DEV_PORTAL_INST_NAME='dev-portal-demo'
             
             DEV_PORTAL_NAMESPACE=$(params.CP4I_NAMESPACE)
@@ -3728,7 +3743,7 @@ spec:
             while ! oc wait --for=jsonpath='{.status.phase}'=Running
             eventendpointmanagement/$EEM_INST_NAME -n
             $EEM_NAMESPACE 2>/dev/null; do sleep 30; done
-
+            
             echo "Event Endpoint Manager has been registered with APIC"
         - name: VERSION
           value: latest

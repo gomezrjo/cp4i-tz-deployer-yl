@@ -554,9 +554,6 @@ spec:
     - name: IBM_ENTITLEMENT_KEY_ID
       default: a65ac528-bbca-1425-8d07-fde9e2f1ff70
       type: string
-    - name: PERSONAL_ENTITLEMENT_KEY
-      description: Personal Entitlement Key
-      type: string
     - name: RUN_TASK
       default: 'false'
       type: string
@@ -1057,6 +1054,24 @@ spec:
         - input: "$(tasks.check-cp4i-version.results.output)"
           operator: in
           values: ["SC2", "CD"]
+    - name: get-entitlement-key
+      params:
+        - name: KEY_ID
+          value: $(params.IBM_ENTITLEMENT_KEY_ID)
+        - name: SECRETS_MANAGER_ENDPOINT_URL
+          value: $(params.IBM_SECRETS_MANAGER_ENDPOINT)
+      runAfter:
+        - create-extra-namespaces
+      taskRef:
+        kind: Task
+        name: ibmcloud-secrets-manager-get
+      when:
+        - input: "$(tasks.setup-workspace.results.output)"
+          operator: in
+          values: ["true"]
+        - input: "$(tasks.check-cp4i-version.results.output)"
+          operator: in
+          values: ["SC2", "CD"]
     - name: create-ibm-entitlement-key
       params:
         - name: SCRIPT
@@ -1073,9 +1088,8 @@ spec:
                     username=$(oc get secret ibm-entitlement-key -n $NS -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq -r '.auths."cp.icr.io".username')
                     password=$(oc get secret ibm-entitlement-key -n $NS -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq -r '.auths."cp.icr.io".password')
 
-                    if [[ "$username" == "cp" ]] && [[ "$password" == "$(params.PERSONAL_ENTITLEMENT_KEY)" ]]; then
+                    if [[ "$username" == "cp" ]] && [[ "$password" == "$(tasks.get-entitlement-key.results.secret-value)" ]]; then
                         echo "Secret ibm-entitlement-key was already created. Skipping secret creation"
-                        exit 0
                     else
                         echo "Existing ibm-entitlement-key password does not match retrieved key. Deleting..."
                         oc delete secret ibm-entitlement-key -n $NS --ignore-not-found=true
@@ -1083,7 +1097,7 @@ spec:
                         echo "Creating new ibm-entitlement-key secret"
                         oc create secret docker-registry ibm-entitlement-key \
                             --docker-username=cp \
-                            --docker-password=$(params.PERSONAL_ENTITLEMENT_KEY) \
+                            --docker-password=$(tasks.get-entitlement-key.results.secret-value) \
                             --docker-server=cp.icr.io \
                             --namespace=$NS
                     fi
@@ -1091,7 +1105,7 @@ spec:
                     echo "Creating new ibm-entitlement-key secret"
                     oc create secret docker-registry ibm-entitlement-key \
                         --docker-username=cp \
-                        --docker-password=$(params.PERSONAL_ENTITLEMENT_KEY) \
+                        --docker-password=$(tasks.get-entitlement-key.results.secret-value) \
                         --docker-server=cp.icr.io \
                         --namespace=$NS
                 fi
@@ -1100,7 +1114,7 @@ spec:
         - name: VERSION
           value: latest
       runAfter:
-        - create-extra-namespaces
+        - get-entitlement-key
       taskRef:
         kind: Task
         name: jgr-task-0.2
