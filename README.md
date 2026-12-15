@@ -130,8 +130,8 @@ tkn pipeline start cp4i-config \
     --pod-template resources/pod-template.yaml \
     --param EEM_APIC_INT="true" \
     --param EA_WATSONX="true" \
-    --param EEM_TOKEN=<eem-token> \
-    --param APIC_API_KEY=<api-key>
+    --param EEM_TOKEN="<eem-token>" \
+    --param APIC_API_KEY="<api-key>"
 ```
 
 After approximately one hour, you will see the following result in the OCP Console and the full CP4I demo stack including Event Automation will be ready to be used.
