@@ -564,13 +564,13 @@ spec:
           value: >-
             set -o xtrace
 
-            REPO_SIGNATURE="JGR-20261207-001"
+            REPO_SIGNATURE="JGR-20261215-001"
 
             echo "Setting up workspace for pipeline"
             
             cd workspace/cp4i-ws
             
-            git clone --single-branch --branch main https://github.com/gomezrjo/cp4i-deployer-helper.git
+            git clone --single-branch --branch manual https://github.com/gomezrjo/cp4i-deployer-helper.git
 
             echo "Checking helper repo."
 
@@ -701,7 +701,7 @@ spec:
 
             printf true | tee $(results.output.path)
 
-            git clone --single-branch --branch dev https://github.com/gomezrjo/cp4i-ace-artifacts.git
+            git clone --single-branch --branch manual https://github.com/gomezrjo/cp4i-ace-artifacts.git
 
             echo "Workspace for pipeline is ready"
         - name: VERSION
@@ -731,13 +731,13 @@ spec:
             else
                 case "${CP4I_VER_NUM}" in
                     "16.2.0")
-                        tar -xvzf cp4i-deployer-helper/extras/toolkit-linux-12.1.1.2.tgz
+                        tar -xvzf cp4i-deployer-helper/extras/toolkit-linux-12.1.1.4.tgz
                         chmod +x apic
                         CP4I_VER="${CP4I_VER_NUM}"
                         CP4I_VER="SC2"
                         ;;
                     "16.2.1")
-                        tar -xvzf cp4i-deployer-helper/extras/toolkit-linux-12.1.1.3.tgz
+                        tar -xvzf cp4i-deployer-helper/extras/toolkit-linux-12.1.1.4.tgz
                         chmod +x apic
                         CP4I_VER="CD"
                         ;;
