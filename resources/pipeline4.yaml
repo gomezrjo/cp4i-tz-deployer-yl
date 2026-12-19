@@ -4347,8 +4347,6 @@ spec:
 
             FAM_ADMIN_USER='administrator'
             
-            FAM_ADMIN_PWD='manage'
-
             echo "Getting APIC access info."
 
             APIC_MGMT_SERVER_URL="https://"$(oc get route "${APIC_MGMT_INST_NAME}-platform-api" -n $NS_NAME -o jsonpath="{.spec.host}" --ignore-not-found)
@@ -4433,6 +4431,7 @@ spec:
                       echo "Creating Federated API Managememt Definition..."
                       FAM_MGMT_URL="https://$(oc get route ${FAM_INST_NAME}-admin-endpoint -n $NS_NAME --ignore-not-found -o jsonpath='{.spec.host}')"
                       FAM_UI_URL="https://$(oc get route ${FAM_INST_NAME}-ui-endpoint -n $NS_NAME --ignore-not-found -o jsonpath='{.spec.host}')"
+                      FAM_ADMIN_PWD="$(oc get secret ${FAM_INST_NAME}-webapp-creds -n $NS_NAME --ignore-not-found -o jsonpath={.data.CLIENT_SSL_KEY_PASSWORD} | base64 -d)"
                       ( echo "cat <<EOF" ; cat templates/template-apic-fam-config.json ;) | \
                         FAM_MGMT_URL=${FAM_MGMT_URL} \
                         SVC_TLS_CPRO_URL=${SVC_TLS_CPRO_URL} \

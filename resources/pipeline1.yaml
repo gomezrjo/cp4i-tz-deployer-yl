@@ -3127,8 +3127,6 @@ spec:
 
             FAM_ADMIN_USER='administrator'
 
-            FAM_ADMIN_PWD='manage'
-
             APIC_MGMT_SERVER=$(oc get route "${APIC_INST_NAME}-mgmt-platform-api" -n $(params.CP4I_NAMESPACE) -o jsonpath="{.spec.host}")
 
             APIC_ADMIN_PWD=$(oc get secret "${APIC_INST_NAME}-mgmt-admin-pass" -n $(params.CP4I_NAMESPACE) -o jsonpath="{.data.password}"| base64 -d)
@@ -3157,6 +3155,7 @@ spec:
                 echo "Creating Federated API Managememt Definition..."
                 FAM_MGMT_URL="https://$(oc get route ${INST_NAME}-admin-endpoint -n $NS_NAME --ignore-not-found -o jsonpath='{.spec.host}')"
                 FAM_UI_URL="https://$(oc get route ${INST_NAME}-ui-endpoint -n $NS_NAME --ignore-not-found -o jsonpath='{.spec.host}')"
+                FAM_ADMIN_PWD="$(oc get secret ${INST_NAME}-webapp-creds -n $NS_NAME --ignore-not-found -o jsonpath={.data.CLIENT_SSL_KEY_PASSWORD} | base64 -d)"
                 ( echo "cat <<EOF" ; cat cp4i-deployer-helper/templates/template-apic-fam-config.json ;) | \
                   FAM_MGMT_URL=${FAM_MGMT_URL} \
                   SVC_TLS_CPRO_URL=${SVC_TLS_CPRO_URL} \

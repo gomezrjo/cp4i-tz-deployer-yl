@@ -701,7 +701,7 @@ spec:
 
             printf true | tee $(results.output.path)
 
-            git clone --single-branch --branch manual https://github.com/gomezrjo/cp4i-ace-artifacts.git
+            git clone --single-branch --branch dev https://github.com/gomezrjo/cp4i-ace-artifacts.git
 
             echo "Workspace for pipeline is ready"
         - name: VERSION
@@ -736,7 +736,7 @@ spec:
                         CP4I_VER="${CP4I_VER_NUM}"
                         CP4I_VER="SC2"
                         ;;
-                    "16.2.1")
+                    "16.2.2")
                         tar -xvzf cp4i-deployer-helper/extras/toolkit-linux-12.1.1.4.tgz
                         chmod +x apic
                         CP4I_VER="CD"
