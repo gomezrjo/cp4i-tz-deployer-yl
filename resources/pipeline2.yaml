@@ -547,12 +547,20 @@ spec:
       default: 'true'
       description: Flag to enable verbose output in scripts
       type: string
+    - name: USE_TZ_DEPLOYER
+      default: 'true'
+      description: Use TZ Deployer to get entitlement key
+      type: string
     - name: IBM_SECRETS_MANAGER_ENDPOINT
       default: >-
         https://afa20521-cd75-4864-843f-e59fd0ffd49d.us-south.secrets-manager.appdomain.cloud
       type: string
     - name: IBM_ENTITLEMENT_KEY_ID
       default: a65ac528-bbca-1425-8d07-fde9e2f1ff70
+      type: string
+    - name: PERSONAL_ENTITLEMENT_KEY
+      default: ''
+      description: Personal Entitlement Key
       type: string
     - name: RUN_TASK
       default: 'false'
@@ -564,7 +572,7 @@ spec:
           value: >-
             set -o xtrace
 
-            REPO_SIGNATURE="JGR-20261215-001"
+            REPO_SIGNATURE="JGR-20261224-001"
 
             echo "Setting up workspace for pipeline"
             
@@ -580,7 +588,18 @@ spec:
                 echo "Helper repo is out of sync, update this repo in your workstation."
                 echo "Once updated locally re-apply the pipeline to your cluster before running the pipeline again."
                 printf false | tee $(results.output.path)
-                exit 0
+                exit 1
+            fi
+
+            echo "Checking Personal Entitlement Key parameter was provided if TZ Deployer is NOT used."
+            
+            if  [[ "$(params.USE_TZ_DEPLOYER)" == "false" ]] &&
+                [[ -z "$(params.PERSONAL_ENTITLEMENT_KEY)" ]]; then
+                echo "Personal Entitlement Key parameter is mandatory when TZ Deployer is NOT used."
+                printf false | tee $(results.output.path)
+                exit 1
+            else 
+                echo "Personal Entitlement Key parameters was provided."
             fi
 
             echo "Checking SC provided in parameter OCP_BLOCK_STORAGE"
@@ -590,7 +609,7 @@ spec:
             if [[ -z $SC_EXIST ]]; then 
                 echo "SC does NOT exist"
                 printf false | tee $(results.output.path)
-                exit 0
+                exit 1
             else 
                 echo "SC found"
             fi
@@ -602,7 +621,7 @@ spec:
             if [[ -z $SC_EXIST ]]; then 
                 echo "SC does NOT exist"
                 printf false | tee $(results.output.path)
-                exit 0
+                exit 1
             else 
                 echo "SC found"
             fi
@@ -615,7 +634,7 @@ spec:
                 if [ $num_elements -ne 5 ]; then
                     echo "The API Key does not have the expected format. Format should be XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX"
                     printf false | tee $(results.output.path)
-                    exit 0
+                    exit 1
                 else
                     local allowed_chars_regex="^[a-z0-9]+$"
                     for i in $(seq 0 4); do
@@ -625,21 +644,21 @@ spec:
                             if [ $string_length -ne 8 ];then
                                 echo "The API Key does not have the expected format. Format should be XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX"
                                 printf false | tee $(results.output.path)
-                                exit 0
+                                exit 1
                             fi
                             ;;
                         4)
                             if [ $string_length -ne 12 ];then
                                 echo "The API Key does not have the expected format. Format should be XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX"
                                 printf false | tee $(results.output.path)
-                                exit 0
+                                exit 1
                             fi
                             ;;
                         *)
                             if [ $string_length -ne 4 ];then
                                 echo "The API Key does not have the expected format. Format should be XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX"
                                 printf false | tee $(results.output.path)
-                                exit 0
+                                exit 1
                             fi
                             ;;
                         esac
@@ -647,7 +666,7 @@ spec:
                         if [[ ! "$my_item" =~ $allowed_chars_regex  ]]; then
                             echo "The API Key does not have the expected format. Format should be XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX"
                             printf false | tee $(results.output.path)
-                            exit 0
+                            exit 1
                         fi
                     done
                 fi
@@ -661,7 +680,7 @@ spec:
                 if [ $num_elements -ne 5 ]; then
                     echo "The Token does not have the expected format. Format should be XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX"
                     printf false | tee $(results.output.path)
-                    exit 0
+                    exit 1
                 else
                     local allowed_chars_regex="^[a-z0-9]+$"
                     for i in $(seq 0 4); do
@@ -671,21 +690,21 @@ spec:
                             if [ $string_length -ne 8 ];then
                                 echo "The Token does not have the expected format. Format should be XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX"
                                 printf false | tee $(results.output.path)
-                                exit 0
+                                exit 1
                             fi
                             ;;
                         4)
                             if [ $string_length -ne 12 ];then
                                 echo "The Token does not have the expected format. Format should be XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX"
                                 printf false | tee $(results.output.path)
-                                exit 0
+                                exit 1
                             fi
                             ;;
                         *)
                             if [ $string_length -ne 4 ];then
                                 echo "The Token does not have the expected format. Format should be XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX"
                                 printf false | tee $(results.output.path)
-                                exit 0
+                                exit 1
                             fi
                             ;;
                         esac
@@ -693,7 +712,7 @@ spec:
                         if [[ ! "$my_item" =~ $allowed_chars_regex  ]]; then
                             echo "The Token does not have the expected format. Format should be XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX"
                             printf false | tee $(results.output.path)
-                            exit 0
+                            exit 1
                         fi
                     done
                 fi
@@ -731,13 +750,12 @@ spec:
             else
                 case "${CP4I_VER_NUM}" in
                     "16.2.0")
-                        tar -xvzf cp4i-deployer-helper/extras/toolkit-linux-12.1.1.4.tgz
+                        tar -xvzf cp4i-deployer-helper/extras/toolkit-linux-12.1.1.5.tgz
                         chmod +x apic
-                        CP4I_VER="${CP4I_VER_NUM}"
                         CP4I_VER="SC2"
                         ;;
                     "16.2.2")
-                        tar -xvzf cp4i-deployer-helper/extras/toolkit-linux-12.1.1.4.tgz
+                        tar -xvzf cp4i-deployer-helper/extras/toolkit-linux-12.1.1.5.tgz
                         chmod +x apic
                         CP4I_VER="CD"
                         ;;
@@ -764,6 +782,257 @@ spec:
         - input: "$(tasks.setup-workspace.results.output)"
           operator: in
           values: ["true"]
+      workspaces:
+        - name: cp4i-ws
+    - name: create-extra-namespaces
+      params:
+        - name: SCRIPT
+          value: |-
+            set -o xtrace
+
+            CP4I_NAMESPACES=($(params.DP_NAMESPACE) $(params.MQ_NAMESPACE) $(params.MQ_UNIFORM_CLUSTER_NAMESPACE) $(params.MQ_NHACRR_DC1) $(params.MQ_NHACRR_DC2))
+
+            for NS in "${CP4I_NAMESPACES[@]}"
+
+            do
+            
+                echo "Creating a new namespace called" $NS
+
+                if [[ -z "$(oc projects -q | awk -v ns=$NS '$1 == ns {print $1}')" ]]; then
+                    oc new-project $NS
+                else
+                    echo "Namespace" $NS "already exists."
+                fi 
+
+            done
+
+            echo "Namespaces are ready"
+        - name: VERSION
+          value: latest
+      runAfter:
+        - check-cp4i-version
+      taskRef:
+        kind: Task
+        name: jgr-task-0.2
+      when:
+        - input: "$(tasks.setup-workspace.results.output)"
+          operator: in
+          values: ["true"]
+        - input: "$(tasks.check-cp4i-version.results.output)"
+          operator: in
+          values: ["SC2", "CD"]
+    - name: get-entitlement-key
+      params:
+        - name: KEY_ID
+          value: $(params.IBM_ENTITLEMENT_KEY_ID)
+        - name: SECRETS_MANAGER_ENDPOINT_URL
+          value: $(params.IBM_SECRETS_MANAGER_ENDPOINT)
+      runAfter:
+        - create-extra-namespaces
+      taskRef:
+        kind: Task
+        name: ibmcloud-secrets-manager-get
+      when:
+        - input: "$(tasks.setup-workspace.results.output)"
+          operator: in
+          values: ["true"]
+        - input: "$(tasks.check-cp4i-version.results.output)"
+          operator: in
+          values: ["SC2", "CD"]
+    - name: create-ibm-entitlement-key-from-sm
+      params:
+        - name: SCRIPT
+          value: >-
+            set -o xtrace
+
+            ENT_KEY=$(tasks.get-entitlement-key.results.secret-value)
+
+            CP4I_NAMESPACES=($(params.DP_NAMESPACE) $(params.MQ_NAMESPACE) $(params.MQ_UNIFORM_CLUSTER_NAMESPACE) $(params.MQ_NHACRR_DC1) $(params.MQ_NHACRR_DC2))
+
+            for NS in "${CP4I_NAMESPACES[@]}"
+
+            do
+
+                if oc get secret ibm-entitlement-key -n $NS >/dev/null 2>&1; then
+                    username=$(oc get secret ibm-entitlement-key -n $NS -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq -r '.auths."cp.icr.io".username')
+                    password=$(oc get secret ibm-entitlement-key -n $NS -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq -r '.auths."cp.icr.io".password')
+
+                    if [[ "$username" == "cp" ]] && [[ "$password" == "$ENT_KEY" ]]; then
+                        echo "Secret ibm-entitlement-key was already created. Skipping secret creation"
+                    else
+                        echo "Existing ibm-entitlement-key password does not match retrieved key. Deleting..."
+                        oc delete secret ibm-entitlement-key -n $NS --ignore-not-found=true
+
+                        echo "Creating new ibm-entitlement-key secret"
+                        oc create secret docker-registry ibm-entitlement-key \
+                            --docker-username=cp \
+                            --docker-password=$ENT_KEY \
+                            --docker-server=cp.icr.io \
+                            --namespace=$NS
+                    fi
+                else
+                    echo "Creating new ibm-entitlement-key secret"
+                    oc create secret docker-registry ibm-entitlement-key \
+                        --docker-username=cp \
+                        --docker-password=$ENT_KEY \
+                        --docker-server=cp.icr.io \
+                        --namespace=$NS
+                fi
+
+            done    
+        - name: VERSION
+          value: latest
+      runAfter:
+        - get-entitlement-key
+      taskRef:
+        kind: Task
+        name: jgr-task-0.2
+      when:
+        - input: "$(tasks.setup-workspace.results.output)"
+          operator: in
+          values: ["true"]
+        - input: "$(tasks.check-cp4i-version.results.output)"
+          operator: in
+          values: ["SC2", "CD"]
+        - input: "$(params.PERSONAL_ENTITLEMENT_KEY)"
+          operator: in
+          values: [""]
+    - name: create-ibm-entitlement-key-from-param
+      params:
+        - name: SCRIPT
+          value: >-
+            set -o xtrace
+
+            ENT_KEY=$(params.PERSONAL_ENTITLEMENT_KEY)
+
+            CP4I_NAMESPACES=(openshift-operators $(params.CP4I_NAMESPACE) $(params.ACE_NAMESPACE) $(params.ES_NAMESPACE) $(params.MQ_NAMESPACE))
+
+            for NS in "${CP4I_NAMESPACES[@]}"
+
+            do
+
+                if oc get secret ibm-entitlement-key -n $NS >/dev/null 2>&1; then
+                    username=$(oc get secret ibm-entitlement-key -n $NS -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq -r '.auths."cp.icr.io".username')
+                    password=$(oc get secret ibm-entitlement-key -n $NS -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq -r '.auths."cp.icr.io".password')
+
+                    if [[ "$username" == "cp" ]] && [[ "$password" == "$ENT_KEY" ]]; then
+                        echo "Secret ibm-entitlement-key was already created. Skipping secret creation"
+                        exit 0
+                    else
+                        echo "Existing ibm-entitlement-key password does not match provided key. Deleting..."
+                        oc delete secret ibm-entitlement-key -n $NS --ignore-not-found=true
+
+                        echo "Creating new ibm-entitlement-key secret"
+                        oc create secret docker-registry ibm-entitlement-key \
+                            --docker-username=cp \
+                            --docker-password=$ENT_KEY \
+                            --docker-server=cp.icr.io \
+                            --namespace=$NS
+                    fi
+                else
+                    echo "Creating new ibm-entitlement-key secret"
+                    oc create secret docker-registry ibm-entitlement-key \
+                        --docker-username=cp \
+                        --docker-password=$ENT_KEY \
+                        --docker-server=cp.icr.io \
+                        --namespace=$NS
+                fi
+
+            done    
+        - name: VERSION
+          value: latest
+      runAfter:
+        - create-extra-namespaces
+      taskRef:
+        kind: Task
+        name: jgr-task-0.2
+      when:
+        - input: "$(tasks.setup-workspace.results.output)"
+          operator: in
+          values: ["true"]
+        - input: "$(tasks.check-cp4i-version.results.output)"
+          operator: in
+          values: ["SC2", "CD"]
+        - input: "$(params.PERSONAL_ENTITLEMENT_KEY)"
+          operator: notin
+          values: [""]
+    - name: setup-image-registry
+      params:
+        - name: SCRIPT
+          value: >-
+            set -o xtrace
+
+            echo "Setting up Image Registry if needed"
+
+            cd workspace/cp4i-ws
+
+            echo "Preparing pvc.yaml file"
+
+            cat <<EOF >pvc.yaml
+
+            apiVersion: v1
+            
+            kind: PersistentVolumeClaim
+            
+            metadata:
+            
+              name: image-registry-storage
+            
+              namespace: openshift-image-registry
+            
+            spec:
+
+              accessModes:
+
+              - ReadWriteOnce
+
+              resources:
+
+                requests:
+
+                  storage: 100Gi
+
+            EOF
+
+            if [[ -z "$(oc get pod -n openshift-image-registry -l docker-registry=default --ignore-not-found --no-headers)" ]]; then
+                echo "Image Registry instance is NOT available"
+                if [[ "$(oc get clusteroperator image-registry --ignore-not-found --no-headers | awk '{print $3}')" == "True" ]]; then
+                    echo "Image Registry operator is available"
+                    echo "Patching Image Registry configuration"
+                    oc patch configs.imageregistry.operator.openshift.io/cluster --type merge -p '{"spec":{"managementState":"Managed"}}'
+                    oc patch config.imageregistry.operator.openshift.io/cluster --type=merge -p '{"spec":{"rolloutStrategy":"Recreate","replicas":1}}'
+                    echo "Creating PVC for Image Registry"
+                    oc create -f pvc.yaml -n openshift-image-registry
+                    echo "Deploying Image Registry instance"
+                    oc patch configs.imageregistry.operator.openshift.io/cluster --type merge -p '{"spec":{"storage":{"pvc":{"claim":"image-registry-storage"}}}}'
+                    while ! oc wait --for=jsonpath='{.status.conditions[1].status}'=True deployment/image-registry -n openshift-image-registry 2>/dev/null; do sleep 30; done
+                    echo "Image Registry instance is ready"
+                    printf true | tee $(results.output.path)   
+                else
+                    echo "Image Registry operator is NOT available"
+                    printf false | tee $(results.output.path)
+                fi
+            else
+              echo "Image Registry instance is available"
+              printf true | tee $(results.output.path)
+            fi
+        - name: VERSION
+          value: latest
+      runAfter:
+        - create-ibm-entitlement-key-from-sm
+        - create-ibm-entitlement-key-from-param
+      retries: 3
+      taskRef:
+        kind: Task
+        name: jgr-task-0.2
+      timeout: 3h0m0s
+      when:
+        - input: "$(tasks.setup-workspace.results.output)"
+          operator: in
+          values: ["true"]
+        - input: "$(tasks.check-cp4i-version.results.output)"
+          operator: in
+          values: ["SC2", "CD"] 
       workspaces:
         - name: cp4i-ws
     - name: license-service-installation
@@ -824,7 +1093,7 @@ spec:
         - name: VERSION
           value: latest
       runAfter:
-        - check-cp4i-version
+        - setup-image-registry
       taskRef:
         kind: Task
         name: jgr-task-0.2
@@ -939,192 +1208,6 @@ spec:
           values: ["true"]
       workspaces:
         - name: cp4i-ws
-    - name: setup-image-registry
-      params:
-        - name: SCRIPT
-          value: >-
-            set -o xtrace
-
-            echo "Setting up Image Registry if needed"
-
-            cd workspace/cp4i-ws
-
-            echo "Preparing pvc.yaml file"
-
-            cat <<EOF >pvc.yaml
-
-            apiVersion: v1
-            
-            kind: PersistentVolumeClaim
-            
-            metadata:
-            
-              name: image-registry-storage
-            
-              namespace: openshift-image-registry
-            
-            spec:
-
-              accessModes:
-
-              - ReadWriteOnce
-
-              resources:
-
-                requests:
-
-                  storage: 100Gi
-
-            EOF
-
-            if [[ -z "$(oc get pod -n openshift-image-registry -l docker-registry=default --ignore-not-found --no-headers)" ]]; then
-                echo "Image Registry instance is NOT available"
-                if [[ "$(oc get clusteroperator image-registry --ignore-not-found --no-headers | awk '{print $3}')" == "True" ]]; then
-                    echo "Image Registry operator is available"
-                    echo "Patching Image Registry configuration"
-                    oc patch configs.imageregistry.operator.openshift.io/cluster --type merge -p '{"spec":{"managementState":"Managed"}}'
-                    oc patch config.imageregistry.operator.openshift.io/cluster --type=merge -p '{"spec":{"rolloutStrategy":"Recreate","replicas":1}}'
-                    echo "Creating PVC for Image Registry"
-                    oc create -f pvc.yaml -n openshift-image-registry
-                    echo "Deploying Image Registry instance"
-                    oc patch configs.imageregistry.operator.openshift.io/cluster --type merge -p '{"spec":{"storage":{"pvc":{"claim":"image-registry-storage"}}}}'
-                    while ! oc wait --for=jsonpath='{.status.conditions[1].status}'=True deployment/image-registry -n openshift-image-registry 2>/dev/null; do sleep 30; done
-                    echo "Image Registry instance is ready"
-                    printf true | tee $(results.output.path)   
-                else
-                    echo "Image Registry operator is NOT available"
-                    printf false | tee $(results.output.path)
-                fi
-            else
-              echo "Image Registry instance is available"
-              printf true | tee $(results.output.path)
-            fi
-        - name: VERSION
-          value: latest
-      runAfter:
-        - license-reporter-installation
-      retries: 3
-      taskRef:
-        kind: Task
-        name: jgr-task-0.2
-      timeout: 3h0m0s
-      when:
-        - input: "$(tasks.setup-workspace.results.output)"
-          operator: in
-          values: ["true"]
-        - input: "$(tasks.check-cp4i-version.results.output)"
-          operator: in
-          values: ["SC2", "CD"] 
-      workspaces:
-        - name: cp4i-ws
-    - name: create-extra-namespaces
-      params:
-        - name: SCRIPT
-          value: |-
-            set -o xtrace
-
-            CP4I_NAMESPACES=($(params.DP_NAMESPACE) $(params.MQ_NAMESPACE) $(params.MQ_UNIFORM_CLUSTER_NAMESPACE) $(params.MQ_NHACRR_DC1) $(params.MQ_NHACRR_DC2))
-
-            for NS in "${CP4I_NAMESPACES[@]}"
-
-            do
-            
-                echo "Creating a new namespace called" $NS
-
-                if [[ -z "$(oc projects -q | awk -v ns=$NS '$1 == ns {print $1}')" ]]; then
-                    oc new-project $NS
-                else
-                    echo "Namespace" $NS "already exists."
-                fi 
-
-            done
-
-            echo "Namespaces are ready"
-        - name: VERSION
-          value: latest
-      runAfter:
-        - setup-image-registry
-      taskRef:
-        kind: Task
-        name: jgr-task-0.2
-      when:
-        - input: "$(tasks.setup-workspace.results.output)"
-          operator: in
-          values: ["true"]
-        - input: "$(tasks.check-cp4i-version.results.output)"
-          operator: in
-          values: ["SC2", "CD"]
-    - name: get-entitlement-key
-      params:
-        - name: KEY_ID
-          value: $(params.IBM_ENTITLEMENT_KEY_ID)
-        - name: SECRETS_MANAGER_ENDPOINT_URL
-          value: $(params.IBM_SECRETS_MANAGER_ENDPOINT)
-      runAfter:
-        - create-extra-namespaces
-      taskRef:
-        kind: Task
-        name: ibmcloud-secrets-manager-get
-      when:
-        - input: "$(tasks.setup-workspace.results.output)"
-          operator: in
-          values: ["true"]
-        - input: "$(tasks.check-cp4i-version.results.output)"
-          operator: in
-          values: ["SC2", "CD"]
-    - name: create-ibm-entitlement-key
-      params:
-        - name: SCRIPT
-          value: >-
-            set -o xtrace
-
-            CP4I_NAMESPACES=($(params.DP_NAMESPACE) $(params.MQ_NAMESPACE) $(params.MQ_UNIFORM_CLUSTER_NAMESPACE) $(params.MQ_NHACRR_DC1) $(params.MQ_NHACRR_DC2))
-
-            for NS in "${CP4I_NAMESPACES[@]}"
-
-            do
-
-                if oc get secret ibm-entitlement-key -n $NS >/dev/null 2>&1; then
-                    username=$(oc get secret ibm-entitlement-key -n $NS -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq -r '.auths."cp.icr.io".username')
-                    password=$(oc get secret ibm-entitlement-key -n $NS -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq -r '.auths."cp.icr.io".password')
-
-                    if [[ "$username" == "cp" ]] && [[ "$password" == "$(tasks.get-entitlement-key.results.secret-value)" ]]; then
-                        echo "Secret ibm-entitlement-key was already created. Skipping secret creation"
-                    else
-                        echo "Existing ibm-entitlement-key password does not match retrieved key. Deleting..."
-                        oc delete secret ibm-entitlement-key -n $NS --ignore-not-found=true
-
-                        echo "Creating new ibm-entitlement-key secret"
-                        oc create secret docker-registry ibm-entitlement-key \
-                            --docker-username=cp \
-                            --docker-password=$(tasks.get-entitlement-key.results.secret-value) \
-                            --docker-server=cp.icr.io \
-                            --namespace=$NS
-                    fi
-                else
-                    echo "Creating new ibm-entitlement-key secret"
-                    oc create secret docker-registry ibm-entitlement-key \
-                        --docker-username=cp \
-                        --docker-password=$(tasks.get-entitlement-key.results.secret-value) \
-                        --docker-server=cp.icr.io \
-                        --namespace=$NS
-                fi
-
-            done    
-        - name: VERSION
-          value: latest
-      runAfter:
-        - get-entitlement-key
-      taskRef:
-        kind: Task
-        name: jgr-task-0.2
-      when:
-        - input: "$(tasks.setup-workspace.results.output)"
-          operator: in
-          values: ["true"]
-        - input: "$(tasks.check-cp4i-version.results.output)"
-          operator: in
-          values: ["SC2", "CD"]
     - name: event-streams-instance-configuration
       params:
         - name: SCRIPT
@@ -1187,7 +1270,7 @@ spec:
         - name: VERSION
           value: latest
       runAfter:
-        - create-ibm-entitlement-key
+        - license-reporter-installation
       taskRef:
         kind: Task
         name: jgr-task-0.2

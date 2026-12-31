@@ -268,6 +268,14 @@ spec:
       default: 'true'
       description: Deploy Event Endpoint Management operator
       type: string
+    - name: DEPLOY_WM_INTEGRATION_OPERATOR
+      default: 'true'
+      description: Deploy wM Integration operator
+      type: string
+    - name: DEPLOY_WM_B2B_OPERATOR
+      default: 'true'
+      description: Deploy wM B2B operator
+      type: string
     - name: DEPLOY_EA_FLINK_OPERATOR
       default: 'true'
       description: Deploy Flink operator
@@ -278,6 +286,10 @@ spec:
       type: string
     - name: IBM_ENTITLEMENT_KEY_ID
       default: a65ac528-bbca-1425-8d07-fde9e2f1ff70
+      type: string
+    - name: PERSONAL_ENTITLEMENT_KEY
+      default: ''
+      description: Personal Entitlement Key
       type: string
     - name: DEPLOY_PLATFORM_UI
       default: 'true'
@@ -347,6 +359,14 @@ spec:
       default: 'true'
       description: Deploy ACE Integration Server
       type: string
+    - name: DEPLOY_WM_INTEGRATION_PLATFORM
+      default: 'true'
+      description: Deploy wM Integration Platform
+      type: string
+    - name: DEPLOY_WM_B2B
+      default: 'true'
+      description: Deploy wM B2B 
+      type: string
     - name: DEPLOY_EA_FLINK
       default: 'true'
       description: Deploy apache flink
@@ -358,6 +378,10 @@ spec:
     - name: TZ_ENV_TYPE
       default: 'full'
       description: Environment type used to deploy CP4I stack (full, apic, ea, ace_mq)
+      type: string
+    - name: USE_TZ_DEPLOYER
+      default: 'true'
+      description: Use TZ Deployer to get entitlement key
       type: string
     - name: IBM_SECRETS_MANAGER_ENDPOINT
       default: >-
@@ -373,7 +397,7 @@ spec:
           value: >-
             set -o xtrace
 
-            REPO_SIGNATURE="JGR-20261215-001"
+            REPO_SIGNATURE="JGR-20261224-001"
 
             echo "Setting up workspace for pipeline"
 
@@ -389,7 +413,18 @@ spec:
                 echo "Helper repo is out of sync, update this repo in your workstation."
                 echo "Once updated locally re-apply the pipeline to your cluster before running the pipeline again."
                 printf false | tee $(results.output.path)
-                exit 0
+                exit 1
+            fi
+
+            echo "Checking Personal Entitlement Key parameter was provided if TZ Deployer is NOT used."
+            
+            if  [[ "$(params.USE_TZ_DEPLOYER)" == "false" ]] &&
+                [[ -z "$(params.PERSONAL_ENTITLEMENT_KEY)" ]]; then
+                echo "Personal Entitlement Key parameter is mandatory when TZ Deployer is NOT used."
+                printf false | tee $(results.output.path)
+                exit 1
+            else 
+                echo "Personal Entitlement Key parameters was provided."
             fi
 
             echo "Checking SC provided in parameter DEFAULT_SC"
@@ -399,7 +434,7 @@ spec:
             if [[ -z $SC_EXIST ]]; then 
                 echo "SC does NOT exist"
                 printf false | tee $(results.output.path)
-                exit 0
+                exit 1
             else 
                 echo "SC found"
             fi
@@ -411,7 +446,7 @@ spec:
             if [[ -z $SC_EXIST ]]; then 
                 echo "SC does NOT exist"
                 printf false | tee $(results.output.path)
-                exit 0
+                exit 1
             else 
                 echo "SC found"
             fi
@@ -423,7 +458,7 @@ spec:
             if [[ -z $SC_EXIST ]]; then 
                 echo "SC does NOT exist"
                 printf false | tee $(results.output.path)
-                exit 0
+                exit 1
             else 
                 echo "SC found"
             fi
@@ -434,13 +469,13 @@ spec:
 
                 "SC2")
             
-                    tar -xvzf cp4i-deployer-helper/extras/toolkit-linux-12.1.1.4.tgz
+                    tar -xvzf cp4i-deployer-helper/extras/toolkit-linux-12.1.1.5.tgz
             
                     ;;
             
                 "CD")
                     
-                    tar -xvzf cp4i-deployer-helper/extras/toolkit-linux-12.1.1.4.tgz
+                    tar -xvzf cp4i-deployer-helper/extras/toolkit-linux-12.1.1.5.tgz
                     
                     ;;
             
@@ -456,6 +491,232 @@ spec:
         kind: Task
         name: jgr-task-0.2
       timeout: 3h0m0s 
+      workspaces:
+        - name: cp4i-ws
+    - name: create-cp4i-base-namespaces
+      params:
+        - name: SCRIPT
+          value: |-
+            set -o xtrace
+
+            CP4I_NAMESPACES=($(params.CP4I_NAMESPACE) $(params.ACE_NAMESPACE) $(params.ES_NAMESPACE) $(params.MQ_NAMESPACE) jgrmqapi openshift-operators)
+
+            for NS in "${CP4I_NAMESPACES[@]}"
+
+            do
+            
+                echo "Creating a new namespace called" $NS
+
+                if [[ -z "$(oc projects -q | awk -v ns=$NS '$1 == ns {print $1}')" ]]; then
+                    oc new-project $NS
+                else
+                    echo "Namespace" $NS "already exists."
+                fi 
+
+            done
+
+            echo "Namespaces are ready"            
+        - name: VERSION
+          value: latest
+      runAfter:
+        - setup-workspace
+      taskRef:
+        kind: Task
+        name: jgr-task-0.2
+      when:
+        - input: "$(params.CP4I_VERSION)"
+          operator: in
+          values: ["SC2", "CD"]
+        - input: "$(tasks.setup-workspace.results.output)"
+          operator: in
+          values: ["true"]
+    - name: get-entitlement-key
+      params:
+        - name: KEY_ID
+          value: $(params.IBM_ENTITLEMENT_KEY_ID)
+        - name: SECRETS_MANAGER_ENDPOINT_URL
+          value: $(params.IBM_SECRETS_MANAGER_ENDPOINT)
+      runAfter:
+        - create-cp4i-base-namespaces
+      taskRef:
+        kind: Task
+        name: ibmcloud-secrets-manager-get
+      when:
+        - input: "$(params.CP4I_VERSION)"
+          operator: in
+          values: ["SC2", "CD"]
+        - input: "$(params.PERSONAL_ENTITLEMENT_KEY)"
+          operator: in
+          values: [""]
+        - input: "$(tasks.setup-workspace.results.output)"
+          operator: in
+          values: ["true"]
+    - name: create-ibm-entitlement-key-from-sm
+      params:
+        - name: SCRIPT
+          value: >-
+            set -o xtrace
+
+            ENT_KEY=$(tasks.get-entitlement-key.results.secret-value)
+
+            CP4I_NAMESPACES=(openshift-operators $(params.CP4I_NAMESPACE) $(params.ACE_NAMESPACE) $(params.ES_NAMESPACE) $(params.MQ_NAMESPACE))
+
+            for NS in "${CP4I_NAMESPACES[@]}"
+
+            do
+
+                if oc get secret ibm-entitlement-key -n $NS >/dev/null 2>&1; then
+                    username=$(oc get secret ibm-entitlement-key -n $NS -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq -r '.auths."cp.icr.io".username')
+                    password=$(oc get secret ibm-entitlement-key -n $NS -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq -r '.auths."cp.icr.io".password')
+
+                    if [[ "$username" == "cp" ]] && [[ "$password" == "$ENT_KEY" ]]; then
+                        echo "Secret ibm-entitlement-key was already created. Skipping secret creation"
+                        exit 0
+                    else
+                        echo "Existing ibm-entitlement-key password does not match retrieved key. Deleting..."
+                        oc delete secret ibm-entitlement-key -n $NS --ignore-not-found=true
+
+                        echo "Creating new ibm-entitlement-key secret"
+                        oc create secret docker-registry ibm-entitlement-key \
+                            --docker-username=cp \
+                            --docker-password=$ENT_KEY \
+                            --docker-server=cp.icr.io \
+                            --namespace=$NS
+                    fi
+                else
+                    echo "Creating new ibm-entitlement-key secret"
+                    oc create secret docker-registry ibm-entitlement-key \
+                        --docker-username=cp \
+                        --docker-password=$ENT_KEY \
+                        --docker-server=cp.icr.io \
+                        --namespace=$NS
+                fi
+
+            done    
+        - name: VERSION
+          value: latest
+      runAfter:
+        - get-entitlement-key
+      taskRef:
+        kind: Task
+        name: jgr-task-0.2
+      when:
+        - input: "$(params.CP4I_VERSION)"
+          operator: in
+          values: ["SC2", "CD"]
+        - input: "$(params.PERSONAL_ENTITLEMENT_KEY)"
+          operator: in
+          values: [""]
+        - input: "$(tasks.setup-workspace.results.output)"
+          operator: in
+          values: ["true"]
+    - name: create-ibm-entitlement-key-from-param
+      params:
+        - name: SCRIPT
+          value: >-
+            set -o xtrace
+
+            ENT_KEY=$(params.PERSONAL_ENTITLEMENT_KEY)
+
+            CP4I_NAMESPACES=(openshift-operators $(params.CP4I_NAMESPACE) $(params.ACE_NAMESPACE) $(params.ES_NAMESPACE) $(params.MQ_NAMESPACE))
+
+            for NS in "${CP4I_NAMESPACES[@]}"
+
+            do
+
+                if oc get secret ibm-entitlement-key -n $NS >/dev/null 2>&1; then
+                    username=$(oc get secret ibm-entitlement-key -n $NS -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq -r '.auths."cp.icr.io".username')
+                    password=$(oc get secret ibm-entitlement-key -n $NS -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq -r '.auths."cp.icr.io".password')
+
+                    if [[ "$username" == "cp" ]] && [[ "$password" == "$ENT_KEY" ]]; then
+                        echo "Secret ibm-entitlement-key was already created. Skipping secret creation"
+                        exit 0
+                    else
+                        echo "Existing ibm-entitlement-key password does not match provided key. Deleting..."
+                        oc delete secret ibm-entitlement-key -n $NS --ignore-not-found=true
+
+                        echo "Creating new ibm-entitlement-key secret"
+                        oc create secret docker-registry ibm-entitlement-key \
+                            --docker-username=cp \
+                            --docker-password=$ENT_KEY \
+                            --docker-server=cp.icr.io \
+                            --namespace=$NS
+                    fi
+                else
+                    echo "Creating new ibm-entitlement-key secret"
+                    oc create secret docker-registry ibm-entitlement-key \
+                        --docker-username=cp \
+                        --docker-password=$ENT_KEY \
+                        --docker-server=cp.icr.io \
+                        --namespace=$NS
+                fi
+
+            done    
+        - name: VERSION
+          value: latest
+      runAfter:
+        - create-cp4i-base-namespaces
+      taskRef:
+        kind: Task
+        name: jgr-task-0.2
+      when:
+        - input: "$(params.CP4I_VERSION)"
+          operator: in
+          values: ["SC2", "CD"]
+        - input: "$(params.PERSONAL_ENTITLEMENT_KEY)"
+          operator: notin
+          values: [""]
+        - input: "$(tasks.setup-workspace.results.output)"
+          operator: in
+          values: ["true"]
+    - name: cert-mgr-operator-installation
+      params:
+        - name: SCRIPT
+          value: |-
+            set -o xtrace
+
+            cd workspace/cp4i-ws/cp4i-deployer-helper
+
+            echo "Creating a new namespace called cert-manager-operator"
+
+            if [[ $(oc get projects | grep cert-manager-operator | wc -l) -eq 0 ]]; then
+                oc apply -f resources/00-cert-manager-namespace.yaml
+            fi 
+
+            echo "Creating operator group for cert-manager-operator namespace"
+
+            oc apply -f resources/00-cert-manager-operatorgroup.yaml
+            
+            echo "Creating subscription for cert-manager-operator"
+            
+            oc apply -f resources/00-cert-manager-subscription.yaml
+
+            echo "Getting operator version..."
+            
+            SUB_NAME=''
+            
+            while [ -z "$SUB_NAME" ]; do sleep 5; SUB_NAME=$(oc get deployment cert-manager-operator-controller-manager -n cert-manager-operator --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}'); done
+
+            echo "Waiting for cert manager operator to be ready..."
+
+            while ! oc wait --for=jsonpath='{.status.phase}'=Succeeded csv/$SUB_NAME -n cert-manager-operator 2>/dev/null; do sleep 30; done
+
+            echo "Cert manager operator is ready."
+        - name: VERSION
+          value: latest
+      runAfter:
+        - create-ibm-entitlement-key-from-sm
+        - create-ibm-entitlement-key-from-param
+      taskRef:
+        kind: Task
+        name: jgr-task-0.2
+      when:
+        - input: "$(params.CP4I_VERSION)"
+          operator: in
+          values: ["SC2", "CD"]
+        - input: "$(tasks.setup-workspace.results.output)"
+          operator: in
+          values: ["true"]
       workspaces:
         - name: cp4i-ws
     - name: set-default-storage-class
@@ -477,7 +738,7 @@ spec:
           value: latest
       retries: 3
       runAfter:
-        - setup-workspace
+        - cert-mgr-operator-installation
       taskRef:
         kind: Task
         name: jgr-task-0.2
@@ -564,164 +825,6 @@ spec:
           values: ["true"]
       workspaces:
         - name: cp4i-ws
-    - name: cert-mgr-operator-installation
-      params:
-        - name: SCRIPT
-          value: |-
-            set -o xtrace
-
-            cd workspace/cp4i-ws/cp4i-deployer-helper
-
-            echo "Creating a new namespace called cert-manager-operator"
-
-            if [[ $(oc get projects | grep cert-manager-operator | wc -l) -eq 0 ]]; then
-                oc apply -f resources/00-cert-manager-namespace.yaml
-            fi 
-
-            echo "Creating operator group for cert-manager-operator namespace"
-
-            oc apply -f resources/00-cert-manager-operatorgroup.yaml
-            
-            echo "Creating subscription for cert-manager-operator"
-            
-            oc apply -f resources/00-cert-manager-subscription.yaml
-
-            echo "Getting operator version..."
-            
-            SUB_NAME=''
-            
-            while [ -z "$SUB_NAME" ]; do sleep 5; SUB_NAME=$(oc get deployment cert-manager-operator-controller-manager -n cert-manager-operator --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}'); done
-
-            echo "Waiting for cert manager operator to be ready..."
-
-            while ! oc wait --for=jsonpath='{.status.phase}'=Succeeded csv/$SUB_NAME -n cert-manager-operator 2>/dev/null; do sleep 30; done
-
-            echo "Cert manager operator is ready."
-        - name: VERSION
-          value: latest
-      runAfter:
-        - mail-server-deployment
-      taskRef:
-        kind: Task
-        name: jgr-task-0.2
-      when:
-        - input: "$(params.CP4I_VERSION)"
-          operator: in
-          values: ["SC2", "CD"]
-        - input: "$(tasks.setup-workspace.results.output)"
-          operator: in
-          values: ["true"]
-      workspaces:
-        - name: cp4i-ws
-    - name: create-cp4i-base-namespaces
-      params:
-        - name: SCRIPT
-          value: |-
-            set -o xtrace
-
-            CP4I_NAMESPACES=($(params.CP4I_NAMESPACE) $(params.ACE_NAMESPACE) $(params.ES_NAMESPACE) $(params.MQ_NAMESPACE) jgrmqapi openshift-operators)
-
-            for NS in "${CP4I_NAMESPACES[@]}"
-
-            do
-            
-                echo "Creating a new namespace called" $NS
-
-                if [[ -z "$(oc projects -q | awk -v ns=$NS '$1 == ns {print $1}')" ]]; then
-                    oc new-project $NS
-                else
-                    echo "Namespace" $NS "already exists."
-                fi 
-
-            done
-
-            echo "Namespaces are ready"            
-        - name: VERSION
-          value: latest
-      runAfter:
-        - cert-mgr-operator-installation
-      taskRef:
-        kind: Task
-        name: jgr-task-0.2
-      when:
-        - input: "$(params.CP4I_VERSION)"
-          operator: in
-          values: ["SC2", "CD"]
-        - input: "$(tasks.setup-workspace.results.output)"
-          operator: in
-          values: ["true"]
-    - name: get-entitlement-key
-      params:
-        - name: KEY_ID
-          value: $(params.IBM_ENTITLEMENT_KEY_ID)
-        - name: SECRETS_MANAGER_ENDPOINT_URL
-          value: $(params.IBM_SECRETS_MANAGER_ENDPOINT)
-      runAfter:
-        - create-cp4i-base-namespaces
-      taskRef:
-        kind: Task
-        name: ibmcloud-secrets-manager-get
-      when:
-        - input: "$(params.CP4I_VERSION)"
-          operator: in
-          values: ["SC2", "CD"]
-        - input: "$(tasks.setup-workspace.results.output)"
-          operator: in
-          values: ["true"]
-    - name: create-ibm-entitlement-key
-      params:
-        - name: SCRIPT
-          value: >-
-            set -o xtrace
-
-            CP4I_NAMESPACES=(openshift-operators $(params.CP4I_NAMESPACE) $(params.ACE_NAMESPACE) $(params.ES_NAMESPACE) $(params.MQ_NAMESPACE))
-
-            for NS in "${CP4I_NAMESPACES[@]}"
-
-            do
-
-                if oc get secret ibm-entitlement-key -n $NS >/dev/null 2>&1; then
-                    username=$(oc get secret ibm-entitlement-key -n $NS -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq -r '.auths."cp.icr.io".username')
-                    password=$(oc get secret ibm-entitlement-key -n $NS -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq -r '.auths."cp.icr.io".password')
-
-                    if [[ "$username" == "cp" ]] && [[ "$password" == "$(tasks.get-entitlement-key.results.secret-value)" ]]; then
-                        echo "Secret ibm-entitlement-key was already created. Skipping secret creation"
-                        exit 0
-                    else
-                        echo "Existing ibm-entitlement-key password does not match retrieved key. Deleting..."
-                        oc delete secret ibm-entitlement-key -n $NS --ignore-not-found=true
-
-                        echo "Creating new ibm-entitlement-key secret"
-                        oc create secret docker-registry ibm-entitlement-key \
-                            --docker-username=cp \
-                            --docker-password=$(tasks.get-entitlement-key.results.secret-value) \
-                            --docker-server=cp.icr.io \
-                            --namespace=$NS
-                    fi
-                else
-                    echo "Creating new ibm-entitlement-key secret"
-                    oc create secret docker-registry ibm-entitlement-key \
-                        --docker-username=cp \
-                        --docker-password=$(tasks.get-entitlement-key.results.secret-value) \
-                        --docker-server=cp.icr.io \
-                        --namespace=$NS
-                fi
-
-            done    
-        - name: VERSION
-          value: latest
-      runAfter:
-        - get-entitlement-key
-      taskRef:
-        kind: Task
-        name: jgr-task-0.2
-      when:
-        - input: "$(params.CP4I_VERSION)"
-          operator: in
-          values: ["SC2", "CD"]
-        - input: "$(tasks.setup-workspace.results.output)"
-          operator: in
-          values: ["true"]
     - name: cluster-issuer-deployment
       params:
         - name: SCRIPT
@@ -744,7 +847,7 @@ spec:
         - name: VERSION
           value: latest
       runAfter:
-        - create-ibm-entitlement-key
+        - mail-server-deployment
       taskRef:
         kind: Task
         name: jgr-task-0.2
@@ -4356,6 +4459,310 @@ spec:
           values: ["true"]
       workspaces:
         - name: cp4i-ws
+    - name: wm-integration-operator-installation
+      params:
+        - name: SCRIPT
+          value: >-
+            set -o xtrace
+
+            cd workspace/cp4i-ws/cp4i-deployer-helper
+
+            echo "Enabling wM integration catalog source"
+
+            MANIFEST_NAME="17-webmethods-integration-catalog-source.yaml"
+
+            CATALOG_NAME="ibm-webmethods-integration-catalog"
+
+            oc apply -f catalog-sources/$(params.CP4I_VERSION)/$MANIFEST_NAME
+
+            echo "Waiting for app connect catalog source to be ready..."
+
+            while ! oc wait --for=jsonpath='{.status.connectionState.lastObservedState}'=READY
+            catalogsources/$CATALOG_NAME -n 
+            openshift-marketplace 2>/dev/null; do sleep 30; done
+
+            echo "wM Integration catalog source is ready"
+
+            echo "Preparing wM Integration operator manifest"
+
+            NS_NAME="openshift-operators"
+
+            SUBSCRIPTION_NAME="ibm-webmethods-integration"
+
+            echo "Getting Channel version for Operator $SUBSCRIPTION_NAME"
+
+            while true; do
+              ALT_SUB_VER=$(oc get packagemanifest --selector=catalog=$CATALOG_NAME -o jsonpath="{range .items[?(@.metadata.name=='$SUBSCRIPTION_NAME')]}{.status.defaultChannel}{\"\n\"}{end}")
+              if [ ! -z "$ALT_SUB_VER" ]; then
+                break
+              fi
+              echo "Waiting for 5 second before trying again..."
+              sleep 5
+            done
+
+            ( echo "cat <<EOF" ; cat subscriptions/13-webmethods-integration-subscription.yaml ;) | \
+              NS_NAME=${NS_NAME} \
+              SUB_VER=${ALT_SUB_VER} \
+              sh > 13-webmethods-integration-subscription.yaml
+
+            echo "Installing wM integration operator"
+            
+            oc apply -f 13-webmethods-integration-subscription.yaml
+
+            echo "Getting operator version..."
+            
+            SUB_NAME=''
+            
+            while [ -z "$SUB_NAME" ]; do sleep 5; SUB_NAME=$(oc get deployment ibm-webmethods-integration-controller-manager -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}'); done
+
+            echo "Operator: " $SUB_NAME
+
+            echo "Waiting for wM integration operator to be ready..."
+
+            while ! oc wait --for=jsonpath='{.status.phase}'=Succeeded 
+            csv/$SUB_NAME 2>/dev/null; do sleep 30; done
+
+            echo "wM Integration operator is ready"
+        - name: VERSION
+          value: latest
+      runAfter:
+        - ace-ir-instance-bake-hpa
+      taskRef:
+        kind: Task
+        name: jgr-task-0.2
+      when:
+        - input: "$(params.CP4I_VERSION)"
+          operator: in
+          values: ["CD"]
+        - input: "$(tasks.setup-workspace.results.output)"
+          operator: in
+          values: ["true"]
+        - input: "$(params.DEPLOY_WM_INTEGRATION_OPERATOR)"
+          operator: in
+          values: ["true"]
+      workspaces:
+        - name: cp4i-ws
+    - name: wm-integration-platform-instance-deployment
+      params:
+        - name: SCRIPT
+          value: >-
+            set -o xtrace
+
+            cd workspace/cp4i-ws/cp4i-deployer-helper
+
+            INST_NAME="wmint-platform"
+
+            echo "Getting info from CSV..."
+            
+            SUB_NAME=$(oc get deployment ibm-webmethods-integration-controller-manager -n openshift-operators -o jsonpath='{.metadata.labels.olm\.owner}')
+
+            INST_VER=$(oc get csv $SUB_NAME -o json | jq -r '.metadata.annotations."alm-examples" | fromjson | [.[] | select(.kind == "WebMethodsIntegration")] | .[] | select(.metadata.name == "wmint01-s") | .spec.version')
+
+            INST_LIC=$(oc get csv $SUB_NAME -o json | jq -r '.metadata.annotations."alm-examples" | fromjson | [.[] | select(.kind == "WebMethodsIntegration")] | .[] | select(.metadata.name == "wmint01-s") | .spec.license.license')
+
+            echo "Preparing wM Integration Platform instance manifest"
+
+            (echo "cat <<EOF" ; cat instances/60-wm-int-platform-instance.yaml ;) | \
+                INST_NAME=${INST_NAME} \
+                INST_VER=${INST_VER} \
+                INST_LIC=${INST_LIC} \
+                OCP_BLOCK_STORAGE=$(params.OCP_BLOCK_STORAGE) \
+                sh > wm-int-platform-instance.yaml
+
+            echo "Enabling E2E Monitoring..."
+
+            if [[ "$(params.DEPLOY_INTEGRATION_MONITORING_OPERATOR)" = "true" ]] &&
+              [[ "$(params.DEPLOY_INTEGRATION_MONITOR)" = "true" ]] &&
+              [[ "$(params.ENABLE_E2E_MON)" = "true" ]]; then
+              echo "Configuring End-to-End Monitoring for wM Integration Platform instance..."
+              yq -i '.spec.telemetry.tracing.integrationMonitoring.enabled = true' wm-int-platform-instance.yaml
+            fi
+
+            echo "Deploying wM Integration Platform instance"
+
+            oc apply -f wm-int-platform-instance.yaml -n
+            $(params.CP4I_NAMESPACE)
+
+            echo "Waiting for wM Integration Platform instance to be ready..."
+
+            while ! oc wait --for=condition=Ready
+            WebMethodsIntegration/wmint-platform -n
+            $(params.CP4I_NAMESPACE) 2>/dev/null; do sleep 30; done
+
+            echo "wM B2B instance is ready"
+        - name: VERSION
+          value: latest
+      runAfter:
+        - wm-integration-operator-installation
+      taskRef:
+        kind: Task
+        name: jgr-task-0.2
+      when:
+        - input: "$(params.CP4I_VERSION)"
+          operator: in
+          values: ["CD"]
+        - input: "$(tasks.setup-workspace.results.output)"
+          operator: in
+          values: ["true"]
+        - input: "$(params.DEPLOY_WM_INTEGRATION_OPERATOR)"
+          operator: in
+          values: ["true"]
+        - input: "$(params.DEPLOY_WM_INTEGRATION_PLATFORM)"
+          operator: in
+          values: ["true"]
+        - input: "$(params.DEPLOY_PLATFORM_UI)"
+          operator: in
+          values: ["true"]
+      workspaces:
+        - name: cp4i-ws
+    - name: wm-b2b-operator-installation
+      params:
+        - name: SCRIPT
+          value: >-
+            set -o xtrace
+
+            cd workspace/cp4i-ws/cp4i-deployer-helper
+
+            echo "Enabling wM b2b catalog source"
+
+            MANIFEST_NAME="18-webmethods-b2b-catalog-source.yaml"
+
+            CATALOG_NAME="ibm-b2b-catalog"
+
+            oc apply -f catalog-sources/$(params.CP4I_VERSION)/$MANIFEST_NAME
+
+            echo "Waiting for wM b2b catalog source to be ready..."
+
+            while ! oc wait --for=jsonpath='{.status.connectionState.lastObservedState}'=READY
+            catalogsources/$CATALOG_NAME -n 
+            openshift-marketplace 2>/dev/null; do sleep 30; done
+
+            echo "wM b2b catalog source is ready"
+
+            echo "Preparing wM b2b operator manifest"
+
+            NS_NAME="openshift-operators"
+
+            SUBSCRIPTION_NAME="ibm-b2b"
+
+            echo "Getting Channel version for Operator $SUBSCRIPTION_NAME"
+
+            while true; do
+              ALT_SUB_VER=$(oc get packagemanifest --selector=catalog=$CATALOG_NAME -o jsonpath="{range .items[?(@.metadata.name=='$SUBSCRIPTION_NAME')]}{.status.defaultChannel}{\"\n\"}{end}")
+              if [ ! -z "$ALT_SUB_VER" ]; then
+                break
+              fi
+              echo "Waiting for 5 second before trying again..."
+              sleep 5
+            done
+
+            ( echo "cat <<EOF" ; cat subscriptions/14-webmethods-b2b-subscription.yaml ;) | \
+              NS_NAME=${NS_NAME} \
+              SUB_VER=${ALT_SUB_VER} \
+              sh > 14-webmethods-b2b-subscription.yaml
+
+            echo "Installing wM b2b operator"
+            
+            oc apply -f 14-webmethods-b2b-subscription.yaml
+
+            echo "Getting operator version..."
+            
+            SUB_NAME=''
+            
+            while [ -z "$SUB_NAME" ]; do sleep 5; SUB_NAME=$(oc get deployment ibm-b2b-operator-controller-manager -n openshift-operators --ignore-not-found -o jsonpath='{.metadata.labels.olm\.owner}'); done
+
+            echo "Operator: " $SUB_NAME
+
+            echo "Waiting for wM b2b operator to be ready..."
+
+            while ! oc wait --for=jsonpath='{.status.phase}'=Succeeded 
+            csv/$SUB_NAME 2>/dev/null; do sleep 30; done
+
+            echo "wM b2b operator is ready"
+        - name: VERSION
+          value: latest
+      runAfter:
+        - wm-integration-platform-instance-deployment
+      taskRef:
+        kind: Task
+        name: jgr-task-0.2
+      when:
+        - input: "$(params.CP4I_VERSION)"
+          operator: in
+          values: ["CD"]
+        - input: "$(tasks.setup-workspace.results.output)"
+          operator: in
+          values: ["true"]
+        - input: "$(params.DEPLOY_WM_B2B_OPERATOR)"
+          operator: in
+          values: ["true"]
+      workspaces:
+        - name: cp4i-ws
+    - name: wm-b2b-instance-deployment
+      params:
+        - name: SCRIPT
+          value: >-
+            set -o xtrace
+
+            cd workspace/cp4i-ws/cp4i-deployer-helper
+
+            INST_NAME="wmb2b-demo"
+
+            echo "Getting info from CSV..."
+            
+            SUB_NAME=$(oc get deployment ibm-b2b-operator-controller-manager -n openshift-operators -o jsonpath='{.metadata.labels.olm\.owner}')
+
+            INST_VER=$(oc get csv $SUB_NAME -o json | jq -r '.metadata.annotations."alm-examples" | fromjson | [.[] | select(.kind == "B2BInstance")] | .[] | select(.metadata.name == "b2binstance-quickstart") | .spec.version')
+
+            #INST_LIC=$(oc get csv $SUB_NAME -o json | jq -r '.metadata.annotations."alm-examples" | fromjson | [.[] | select(.kind == "B2BInstance")] | .[] | select(.metadata.name == "b2binstance-quickstart") | .spec.license.license')
+
+            INST_LIC='L-AYUD-UEG8G'
+
+            echo "Preparing wM B2B instance manifest"
+
+            (echo "cat <<EOF" ; cat instances/61-wm-b2b-instance.yaml ;) | \
+                INST_NAME=${INST_NAME} \
+                INST_VER=${INST_VER} \
+                INST_LIC=${INST_LIC} \
+                sh > wm-b2b-instance.yaml
+
+            echo "Deploying wM B2B instance"
+
+            oc apply -f wm-b2b-instance.yaml -n
+            $(params.CP4I_NAMESPACE)
+
+            echo "Waiting for wM B2B instance to be ready..."
+
+            while ! oc wait --for=condition=Ready
+            B2BInstance/wmb2b-demo -n
+            $(params.CP4I_NAMESPACE) 2>/dev/null; do sleep 30; done
+
+            echo "wM B2B instance is ready"
+        - name: VERSION
+          value: latest
+      runAfter:
+        - wm-b2b-operator-installation
+      taskRef:
+        kind: Task
+        name: jgr-task-0.2
+      when:
+        - input: "$(params.CP4I_VERSION)"
+          operator: in
+          values: ["CD"]
+        - input: "$(tasks.setup-workspace.results.output)"
+          operator: in
+          values: ["true"]
+        - input: "$(params.DEPLOY_WM_B2B_OPERATOR)"
+          operator: in
+          values: ["true"]
+        - input: "$(params.DEPLOY_WM_B2B)"
+          operator: in
+          values: ["true"]
+        - input: "$(params.DEPLOY_PLATFORM_UI)"
+          operator: in
+          values: ["true"]
+      workspaces:
+        - name: cp4i-ws
     - name: aspera-operator-installation
       params:
         - name: SCRIPT
@@ -4409,7 +4816,7 @@ spec:
         - name: VERSION
           value: latest
       runAfter:
-        - ace-ir-instance-bake-hpa
+        - wm-b2b-instance-deployment
       taskRef:
         kind: Task
         name: jgr-task-0.2

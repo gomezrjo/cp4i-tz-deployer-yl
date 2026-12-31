@@ -267,6 +267,10 @@ spec:
     - name: IBM_ENTITLEMENT_KEY_ID
       default: a65ac528-bbca-1425-8d07-fde9e2f1ff70
       type: string
+    - name: PERSONAL_ENTITLEMENT_KEY
+      default: ''
+      description: Personal Entitlement Key
+      type: string
     - name: DEPLOY_API_CONNECT
       default: 'true'
       description: Deploy apiconnect
@@ -295,6 +299,10 @@ spec:
       default: 'full'
       description: Environment type used to deploy CP4I stack (full, apic, ea, ace_mq)
       type: string
+    - name: USE_TZ_DEPLOYER
+      default: 'true'
+      description: Use TZ Deployer to get entitlement key
+      type: string
     - name: IBM_SECRETS_MANAGER_ENDPOINT
       default: >-
         https://afa20521-cd75-4864-843f-e59fd0ffd49d.us-south.secrets-manager.appdomain.cloud
@@ -309,7 +317,7 @@ spec:
           value: >-
             set -o xtrace
 
-            REPO_SIGNATURE="JGR-20261215-001"
+            REPO_SIGNATURE="JGR-20261224-001"
 
             echo "Setting up workspace for pipeline"
 
@@ -325,7 +333,18 @@ spec:
                 echo "Helper repo is out of sync, update this repo in your workstation."
                 echo "Once updated locally re-apply the pipeline to your cluster before running the pipeline again."
                 printf false | tee $(results.output.path)
-                exit 0
+                exit 1
+            fi
+
+            echo "Checking Personal Entitlement Key parameter was provided if TZ Deployer is NOT used."
+            
+            if  [[ "$(params.USE_TZ_DEPLOYER)" == "false" ]] &&
+                [[ -z "$(params.PERSONAL_ENTITLEMENT_KEY)" ]]; then
+                echo "Personal Entitlement Key parameter is mandatory when TZ Deployer is NOT used."
+                printf false | tee $(results.output.path)
+                exit 1
+            else 
+                echo "Personal Entitlement Key parameters was provided."
             fi
 
             echo "Checking SC provided in parameter DEFAULT_SC"
@@ -335,7 +354,7 @@ spec:
             if [[ -z $SC_EXIST ]]; then 
                 echo "SC does NOT exist"
                 printf false | tee $(results.output.path)
-                exit 0
+                exit 1
             else 
                 echo "SC found"
             fi
@@ -347,7 +366,7 @@ spec:
             if [[ -z $SC_EXIST ]]; then 
                 echo "SC does NOT exist"
                 printf false | tee $(results.output.path)
-                exit 0
+                exit 1
             else 
                 echo "SC found"
             fi
@@ -359,7 +378,7 @@ spec:
             if [[ -z $SC_EXIST ]]; then 
                 echo "SC does NOT exist"
                 printf false | tee $(results.output.path)
-                exit 0
+                exit 1
             else 
                 echo "SC found"
             fi
@@ -375,6 +394,179 @@ spec:
         name: jgr-task-0.2
       workspaces:
         - name: cp4i-ws
+    - name: create-cp4i-base-namespaces
+      params:
+        - name: SCRIPT
+          value: |-
+            set -o xtrace
+
+            CP4I_NAMESPACES=($(params.APIC_NAMESPACE))
+
+            for NS in "${CP4I_NAMESPACES[@]}"
+
+            do
+            
+                echo "Creating a new namespace called" $NS
+
+                if [[ -z "$(oc projects -q | awk -v ns=$NS '$1 == ns {print $1}')" ]]; then
+                    oc new-project $NS
+                else
+                    echo "Namespace" $NS "already exists."
+                fi 
+
+            done
+
+            echo "Namespaces are ready"            
+        - name: VERSION
+          value: latest
+      runAfter:
+        - setup-workspace
+      taskRef:
+        kind: Task
+        name: jgr-task-0.2
+      when:
+        - input: "$(params.CP4I_VERSION)"
+          operator: in
+          values: ["SC2", "CD"]
+        - input: "$(tasks.setup-workspace.results.output)"
+          operator: in
+          values: ["true"]
+    - name: get-entitlement-key
+      params:
+        - name: KEY_ID
+          value: $(params.IBM_ENTITLEMENT_KEY_ID)
+        - name: SECRETS_MANAGER_ENDPOINT_URL
+          value: $(params.IBM_SECRETS_MANAGER_ENDPOINT)
+      runAfter:
+        - create-cp4i-base-namespaces
+      taskRef:
+        kind: Task
+        name: ibmcloud-secrets-manager-get
+      when:
+        - input: "$(params.CP4I_VERSION)"
+          operator: in
+          values: ["SC2", "CD"]
+        - input: "$(tasks.setup-workspace.results.output)"
+          operator: in
+          values: ["true"]
+    - name: create-ibm-entitlement-key-from-sm
+      params:
+        - name: SCRIPT
+          value: >-
+            set -o xtrace
+
+            ENT_KEY=$(tasks.get-entitlement-key.results.secret-value)
+
+            CP4I_NAMESPACES=($(params.APIC_NAMESPACE))
+
+            for NS in "${CP4I_NAMESPACES[@]}"
+
+            do
+
+                if oc get secret ibm-entitlement-key -n $NS >/dev/null 2>&1; then
+                    username=$(oc get secret ibm-entitlement-key -n $NS -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq -r '.auths."cp.icr.io".username')
+                    password=$(oc get secret ibm-entitlement-key -n $NS -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq -r '.auths."cp.icr.io".password')
+
+                    if [[ "$username" == "cp" ]] && [[ "$password" == "$ENT_KEY" ]]; then
+                        echo "Secret ibm-entitlement-key was already created. Skipping secret creation"
+                        exit 0
+                    else
+                        echo "Existing ibm-entitlement-key password does not match retrieved key. Deleting..."
+                        oc delete secret ibm-entitlement-key -n $NS --ignore-not-found=true
+
+                        echo "Creating new ibm-entitlement-key secret"
+                        oc create secret docker-registry ibm-entitlement-key \
+                            --docker-username=cp \
+                            --docker-password=$ENT_KEY \
+                            --docker-server=cp.icr.io \
+                            --namespace=$NS
+                    fi
+                else
+                    echo "Creating new ibm-entitlement-key secret"
+                    oc create secret docker-registry ibm-entitlement-key \
+                        --docker-username=cp \
+                        --docker-password=$ENT_KEY \
+                        --docker-server=cp.icr.io \
+                        --namespace=$NS
+                fi
+
+            done    
+        - name: VERSION
+          value: latest
+      runAfter:
+        - get-entitlement-key
+      taskRef:
+        kind: Task
+        name: jgr-task-0.2
+      when:
+        - input: "$(params.CP4I_VERSION)"
+          operator: in
+          values: ["SC2", "CD"]
+        - input: "$(params.PERSONAL_ENTITLEMENT_KEY)"
+          operator: in
+          values: [""]
+        - input: "$(tasks.setup-workspace.results.output)"
+          operator: in
+          values: ["true"]
+    - name: create-ibm-entitlement-key-from-param
+      params:
+        - name: SCRIPT
+          value: >-
+            set -o xtrace
+
+            ENT_KEY=$(params.PERSONAL_ENTITLEMENT_KEY)
+
+            CP4I_NAMESPACES=($(params.APIC_NAMESPACE))
+
+            for NS in "${CP4I_NAMESPACES[@]}"
+
+            do
+
+                if oc get secret ibm-entitlement-key -n $NS >/dev/null 2>&1; then
+                    username=$(oc get secret ibm-entitlement-key -n $NS -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq -r '.auths."cp.icr.io".username')
+                    password=$(oc get secret ibm-entitlement-key -n $NS -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq -r '.auths."cp.icr.io".password')
+
+                    if [[ "$username" == "cp" ]] && [[ "$password" == "$ENT_KEY" ]]; then
+                        echo "Secret ibm-entitlement-key was already created. Skipping secret creation"
+                        exit 0
+                    else
+                        echo "Existing ibm-entitlement-key password does not match provided key. Deleting..."
+                        oc delete secret ibm-entitlement-key -n $NS --ignore-not-found=true
+
+                        echo "Creating new ibm-entitlement-key secret"
+                        oc create secret docker-registry ibm-entitlement-key \
+                            --docker-username=cp \
+                            --docker-password=$ENT_KEY \
+                            --docker-server=cp.icr.io \
+                            --namespace=$NS
+                    fi
+                else
+                    echo "Creating new ibm-entitlement-key secret"
+                    oc create secret docker-registry ibm-entitlement-key \
+                        --docker-username=cp \
+                        --docker-password=$ENT_KEY \
+                        --docker-server=cp.icr.io \
+                        --namespace=$NS
+                fi
+
+            done    
+        - name: VERSION
+          value: latest
+      runAfter:
+        - create-cp4i-base-namespaces
+      taskRef:
+        kind: Task
+        name: jgr-task-0.2
+      when:
+        - input: "$(params.CP4I_VERSION)"
+          operator: in
+          values: ["SC2", "CD"]
+        - input: "$(params.PERSONAL_ENTITLEMENT_KEY)"
+          operator: notin
+          values: [""]
+        - input: "$(tasks.setup-workspace.results.output)"
+          operator: in
+          values: ["true"]
     - name: set-default-storage-class
       params:
         - name: SCRIPT
@@ -394,7 +586,8 @@ spec:
           value: latest
       retries: 3
       runAfter:
-        - setup-workspace
+        - create-ibm-entitlement-key-from-sm
+        - create-ibm-entitlement-key-from-param
       taskRef:
         kind: Task
         name: jgr-task-0.2
@@ -529,115 +722,6 @@ spec:
           values: ["true"]
       workspaces:
         - name: cp4i-ws
-    - name: create-cp4i-base-namespaces
-      params:
-        - name: SCRIPT
-          value: |-
-            set -o xtrace
-
-            CP4I_NAMESPACES=($(params.APIC_NAMESPACE))
-
-            for NS in "${CP4I_NAMESPACES[@]}"
-
-            do
-            
-                echo "Creating a new namespace called" $NS
-
-                if [[ -z "$(oc projects -q | awk -v ns=$NS '$1 == ns {print $1}')" ]]; then
-                    oc new-project $NS
-                else
-                    echo "Namespace" $NS "already exists."
-                fi 
-
-            done
-
-            echo "Namespaces are ready"            
-        - name: VERSION
-          value: latest
-      runAfter:
-        - cert-mgr-operator-installation
-      taskRef:
-        kind: Task
-        name: jgr-task-0.2
-      when:
-        - input: "$(params.CP4I_VERSION)"
-          operator: in
-          values: ["SC2", "CD"]
-        - input: "$(tasks.setup-workspace.results.output)"
-          operator: in
-          values: ["true"]
-    - name: get-entitlement-key
-      params:
-        - name: KEY_ID
-          value: $(params.IBM_ENTITLEMENT_KEY_ID)
-        - name: SECRETS_MANAGER_ENDPOINT_URL
-          value: $(params.IBM_SECRETS_MANAGER_ENDPOINT)
-      runAfter:
-        - create-cp4i-base-namespaces
-      taskRef:
-        kind: Task
-        name: ibmcloud-secrets-manager-get
-      when:
-        - input: "$(params.CP4I_VERSION)"
-          operator: in
-          values: ["SC2", "CD"]
-        - input: "$(tasks.setup-workspace.results.output)"
-          operator: in
-          values: ["true"]
-    - name: create-ibm-entitlement-key
-      params:
-        - name: SCRIPT
-          value: >-
-            set -o xtrace
-
-            CP4I_NAMESPACES=($(params.APIC_NAMESPACE))
-
-            for NS in "${CP4I_NAMESPACES[@]}"
-
-            do
-
-                if oc get secret ibm-entitlement-key -n $NS >/dev/null 2>&1; then
-                    username=$(oc get secret ibm-entitlement-key -n $NS -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq -r '.auths."cp.icr.io".username')
-                    password=$(oc get secret ibm-entitlement-key -n $NS -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq -r '.auths."cp.icr.io".password')
-
-                    if [[ "$username" == "cp" ]] && [[ "$password" == "$(tasks.get-entitlement-key.results.secret-value)" ]]; then
-                        echo "Secret ibm-entitlement-key was already created. Skipping secret creation"
-                        exit 0
-                    else
-                        echo "Existing ibm-entitlement-key password does not match retrieved key. Deleting..."
-                        oc delete secret ibm-entitlement-key -n $NS --ignore-not-found=true
-
-                        echo "Creating new ibm-entitlement-key secret"
-                        oc create secret docker-registry ibm-entitlement-key \
-                            --docker-username=cp \
-                            --docker-password=$(tasks.get-entitlement-key.results.secret-value) \
-                            --docker-server=cp.icr.io \
-                            --namespace=$NS
-                    fi
-                else
-                    echo "Creating new ibm-entitlement-key secret"
-                    oc create secret docker-registry ibm-entitlement-key \
-                        --docker-username=cp \
-                        --docker-password=$(tasks.get-entitlement-key.results.secret-value) \
-                        --docker-server=cp.icr.io \
-                        --namespace=$NS
-                fi
-
-            done    
-        - name: VERSION
-          value: latest
-      runAfter:
-        - get-entitlement-key
-      taskRef:
-        kind: Task
-        name: jgr-task-0.2
-      when:
-        - input: "$(params.CP4I_VERSION)"
-          operator: in
-          values: ["SC2", "CD"]
-        - input: "$(tasks.setup-workspace.results.output)"
-          operator: in
-          values: ["true"]
     - name: common-services-operator-installation
       params:
         - name: SCRIPT
@@ -711,7 +795,7 @@ spec:
         - name: VERSION
           value: latest
       runAfter:
-        - create-ibm-entitlement-key
+        - cert-mgr-operator-installation
       taskRef:
         kind: Task
         name: jgr-task-0.2
@@ -910,7 +994,7 @@ spec:
 
             cd workspace/cp4i-ws/cp4i-deployer-helper
 
-            echo "Defining APIC Certificates..." "BLUE"
+            echo "Defining APIC Certificates..."
 
             oc apply -f resources/13h-apic-certs.yaml -n $NS_NAME
 

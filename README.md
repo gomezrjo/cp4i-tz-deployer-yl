@@ -45,11 +45,11 @@ Once you confirm the cluster meets all the requirements, execute the following c
    oc apply -f resources/pipeline1.yaml
    ```
 
-Then decide if you want to install CP4I v16.2.0 or v16.2.1 and execute the corresponding command.
+Then decide if you want to install CP4I v16.2.0 or v16.2.2 and execute the corresponding command.
 
 <details>
 <summary>
-CP4I v16.2.1
+CP4I v16.2.2
 </summary>
 
 ```
@@ -77,17 +77,10 @@ tkn pipeline start cp4i-demo \
 ```
 </details>
 
-You do not have to add the version parameters when using CP4I v16.2.1 because that is the default version. Now, by default the pipeline will use `KeyCloak` for EEM and EP, if you want to use **Local Security** instead, you can add the following parameter to one of the previous commands, making sure you add a `\` at the end of the last line in order to include the new line:
+You do not have to add the version parameters when using CP4I v16.2.2 because that is the default version. Now, by default the pipeline will use `KeyCloak` for EEM and EP, if you want to use **Local Security** instead, you can add the following parameter to one of the previous commands, making sure you add a `\` at the end of the last line in order to include the new line:
 
 ```
     --param EA_OIDC="false"
-```
-
-Additionally, if you need to demo License Service you can add the following parameters as well. And do not forget to add a `\` at the end of the last line in order to include the new lines:
-
-```
-    --param DEPLOY_LICENSE_SERVICE="true" \
-    --param DEPLOY_LICENSE_REPORTER="true"
 ```
 
 Around two hours later, you will see the following result in the OCP Console and you will be ready to roll.
@@ -132,6 +125,13 @@ tkn pipeline start cp4i-config \
     --param EA_WATSONX="true" \
     --param EEM_TOKEN="<eem-token>" \
     --param APIC_API_KEY="<api-key>"
+```
+
+Additionally, the pipeline will install License Service and License Reporter by default, if you do not want to install them you can add the following parameters to the command:
+
+```
+    --param DEPLOY_LICENSE_SERVICE="false" \
+    --param DEPLOY_LICENSE_REPORTER="false"
 ```
 
 After approximately one hour, you will see the following result in the OCP Console and the full CP4I demo stack including Event Automation will be ready to be used.

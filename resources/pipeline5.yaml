@@ -82,21 +82,9 @@ spec:
     - name: IBM_ENTITLEMENT_KEY_ID
       default: a65ac528-bbca-1425-8d07-fde9e2f1ff70
       type: string
-    - name: IDIG_IMG_REGISTRY_ADDRESS
+    - name: PERSONAL_ENTITLEMENT_KEY
       default: ''
-      description: Private Image Registry with IDIG images
-      type: string
-    - name: IDIG_IMG_REGISTRY_NAMESPACE
-      default: ''
-      description: Registry Namespace associated with IDIG images
-      type: string
-    - name: IDIG_REGISTRY_USER_NAME
-      default: ''
-      description: User with access to Private Image Registry
-      type: string
-    - name: IDIG_REGISTRY_USER_PWD
-      default: ''
-      description: User password 
+      description: Personal Entitlement Key
       type: string
     - name: WATSONX_API_KEY
       default: ''
@@ -105,6 +93,10 @@ spec:
     - name: WATSONX_PROJECT_ID
       default: ''
       description: Project Id defined in WatsonX
+      type: string
+    - name: USE_TZ_DEPLOYER
+      default: 'true'
+      description: Use TZ Deployer to get entitlement key
       type: string
     - name: IBM_SECRETS_MANAGER_ENDPOINT
       default: >-
@@ -120,7 +112,7 @@ spec:
           value: >-
             set -o xtrace
 
-            REPO_SIGNATURE="JGR-20261215-001"
+            REPO_SIGNATURE="JGR-20261224-001"
 
             echo "Setting up workspace for pipeline"
 
@@ -136,20 +128,18 @@ spec:
                 echo "Helper repo is out of sync, update this repo in your workstation."
                 echo "Once updated locally re-apply the pipeline to your cluster before running the pipeline again."
                 printf false | tee $(results.output.path)
-                exit 0
+                exit 1
             fi
 
-            echo "Checking IDIG Private Image Registry parameters were provided."
+            echo "Checking Personal Entitlement Key parameter was provided if TZ Deployer is NOT used."
             
-            if  [[ -z "$(params.IDIG_IMG_REGISTRY_ADDRESS)" ]] ||
-                [[ -z "$(params.IDIG_IMG_REGISTRY_NAMESPACE)" ]] ||
-                [[ -z "$(params.IDIG_REGISTRY_USER_NAME)" ]] || 
-                [[ -z "$(params.IDIG_REGISTRY_USER_PWD)" ]]; then 
-                echo "Private Image Registry parameters are mandatory."
+            if  [[ "$(params.USE_TZ_DEPLOYER)" == "false" ]] &&
+                [[ -z "$(params.PERSONAL_ENTITLEMENT_KEY)" ]]; then
+                echo "Personal Entitlement Key parameter is mandatory when TZ Deployer is NOT used."
                 printf false | tee $(results.output.path)
-                exit 0
+                exit 1
             else 
-                echo "Private Image Registry parameters were provided."
+                echo "Personal Entitlement Key parameters was provided."
             fi
 
             echo "Checking SC provided in parameter DEFAULT_SC"
@@ -159,7 +149,7 @@ spec:
             if [[ -z $SC_EXIST ]]; then 
                 echo "SC does NOT exist"
                 printf false | tee $(results.output.path)
-                exit 0
+                exit 1
             else 
                 echo "SC found"
             fi
@@ -171,7 +161,7 @@ spec:
             if [[ -z $SC_EXIST ]]; then 
                 echo "SC does NOT exist"
                 printf false | tee $(results.output.path)
-                exit 0
+                exit 1
             else 
                 echo "SC found"
             fi
@@ -187,24 +177,31 @@ spec:
         name: jgr-task-0.2
       workspaces:
         - name: cp4i-ws
-    - name: set-default-storage-class
+    - name: create-cp4i-base-namespaces
       params:
         - name: SCRIPT
-          value: >-
+          value: |-
             set -o xtrace
 
-            echo "Setting default storage class"
+            CP4I_NAMESPACES=($(params.IDIG_NAMESPACE))
+
+            for NS in "${CP4I_NAMESPACES[@]}"
+
+            do
             
-            cd workspace/cp4i-ws/cp4i-deployer-helper
-                        
-            if [[ $(oc get sc | grep default | wc -l) -gt 0 ]]; then
-                oc get sc | grep default | awk '{system("oc patch storageclass " $1 " --patch-file resources/99-sc-remove-default.yaml")}'          
-            fi
-            
-            oc patch storageclass $(params.DEFAULT_SC) --patch-file resources/99-sc-set-default.yaml
+                echo "Creating a new namespace called" $NS
+
+                if [[ -z "$(oc projects -q | awk -v ns=$NS '$1 == ns {print $1}')" ]]; then
+                    oc new-project $NS
+                else
+                    echo "Namespace" $NS "already exists."
+                fi 
+
+            done
+
+            echo "Namespaces are ready"            
         - name: VERSION
           value: latest
-      retries: 3
       runAfter:
         - setup-workspace
       taskRef:
@@ -214,8 +211,133 @@ spec:
         - input: "$(tasks.setup-workspace.results.output)"
           operator: in
           values: ["true"]
-      workspaces:
-        - name: cp4i-ws
+    - name: get-entitlement-key
+      params:
+        - name: KEY_ID
+          value: $(params.IBM_ENTITLEMENT_KEY_ID)
+        - name: SECRETS_MANAGER_ENDPOINT_URL
+          value: $(params.IBM_SECRETS_MANAGER_ENDPOINT)
+      runAfter:
+        - create-cp4i-base-namespaces
+      taskRef:
+        kind: Task
+        name: ibmcloud-secrets-manager-get
+      when:
+        - input: "$(tasks.setup-workspace.results.output)"
+          operator: in
+          values: ["true"]
+    - name: create-ibm-entitlement-key-from-sm
+      params:
+        - name: SCRIPT
+          value: >-
+            set -o xtrace
+
+            ENT_KEY=$(tasks.get-entitlement-key.results.secret-value)
+
+            CP4I_NAMESPACES=($(params.IDIG_NAMESPACE))
+
+            for NS in "${CP4I_NAMESPACES[@]}"
+
+            do
+
+                if oc get secret ibm-entitlement-key -n $NS >/dev/null 2>&1; then
+                    username=$(oc get secret ibm-entitlement-key -n $NS -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq -r '.auths."cp.icr.io".username')
+                    password=$(oc get secret ibm-entitlement-key -n $NS -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq -r '.auths."cp.icr.io".password')
+
+                    if [[ "$username" == "cp" ]] && [[ "$password" == "$ENT_KEY" ]]; then
+                        echo "Secret ibm-entitlement-key was already created. Skipping secret creation"
+                        exit 0
+                    else
+                        echo "Existing ibm-entitlement-key password does not match retrieved key. Deleting..."
+                        oc delete secret ibm-entitlement-key -n $NS --ignore-not-found=true
+
+                        echo "Creating new ibm-entitlement-key secret"
+                        oc create secret docker-registry ibm-entitlement-key \
+                            --docker-username=cp \
+                            --docker-password=$ENT_KEY \
+                            --docker-server=cp.icr.io \
+                            --namespace=$NS
+                    fi
+                else
+                    echo "Creating new ibm-entitlement-key secret"
+                    oc create secret docker-registry ibm-entitlement-key \
+                        --docker-username=cp \
+                        --docker-password=$ENT_KEY \
+                        --docker-server=cp.icr.io \
+                        --namespace=$NS
+                fi
+
+            done    
+        - name: VERSION
+          value: latest
+      runAfter:
+        - get-entitlement-key
+      taskRef:
+        kind: Task
+        name: jgr-task-0.2
+      when:
+        - input: "$(tasks.setup-workspace.results.output)"
+          operator: in
+          values: ["true"]
+        - input: "$(params.PERSONAL_ENTITLEMENT_KEY)"
+          operator: in
+          values: [""]
+    - name: create-ibm-entitlement-key-from-param
+      params:
+        - name: SCRIPT
+          value: >-
+            set -o xtrace
+
+            ENT_KEY=$(params.PERSONAL_ENTITLEMENT_KEY)
+
+            CP4I_NAMESPACES=($(params.IDIG_NAMESPACE))
+
+            for NS in "${CP4I_NAMESPACES[@]}"
+
+            do
+
+                if oc get secret ibm-entitlement-key -n $NS >/dev/null 2>&1; then
+                    username=$(oc get secret ibm-entitlement-key -n $NS -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq -r '.auths."cp.icr.io".username')
+                    password=$(oc get secret ibm-entitlement-key -n $NS -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq -r '.auths."cp.icr.io".password')
+
+                    if [[ "$username" == "cp" ]] && [[ "$password" == "$ENT_KEY" ]]; then
+                        echo "Secret ibm-entitlement-key was already created. Skipping secret creation"
+                        exit 0
+                    else
+                        echo "Existing ibm-entitlement-key password does not match provided key. Deleting..."
+                        oc delete secret ibm-entitlement-key -n $NS --ignore-not-found=true
+
+                        echo "Creating new ibm-entitlement-key secret"
+                        oc create secret docker-registry ibm-entitlement-key \
+                            --docker-username=cp \
+                            --docker-password=$ENT_KEY \
+                            --docker-server=cp.icr.io \
+                            --namespace=$NS
+                    fi
+                else
+                    echo "Creating new ibm-entitlement-key secret"
+                    oc create secret docker-registry ibm-entitlement-key \
+                        --docker-username=cp \
+                        --docker-password=$ENT_KEY \
+                        --docker-server=cp.icr.io \
+                        --namespace=$NS
+                fi
+
+            done    
+        - name: VERSION
+          value: latest
+      runAfter:
+        - create-cp4i-base-namespaces
+      taskRef:
+        kind: Task
+        name: jgr-task-0.2
+      when:
+        - input: "$(tasks.setup-workspace.results.output)"
+          operator: in
+          values: ["true"]
+        - input: "$(params.PERSONAL_ENTITLEMENT_KEY)"
+          operator: notin
+          values: [""]
     - name: cert-mgr-operator-installation
       params:
         - name: SCRIPT
@@ -252,7 +374,8 @@ spec:
         - name: VERSION
           value: latest
       runAfter:
-        - set-default-storage-class
+        - create-ibm-entitlement-key-from-sm
+        - create-ibm-entitlement-key-from-param
       taskRef:
         kind: Task
         name: jgr-task-0.2
@@ -262,190 +385,26 @@ spec:
           values: ["true"]
       workspaces:
         - name: cp4i-ws
-    - name: create-cp4i-base-namespaces
+    - name: set-default-storage-class
       params:
         - name: SCRIPT
-          value: |-
+          value: >-
             set -o xtrace
 
-            CP4I_NAMESPACES=($(params.IDIG_NAMESPACE))
-
-            for NS in "${CP4I_NAMESPACES[@]}"
-
-            do
+            echo "Setting default storage class"
             
-                echo "Creating a new namespace called" $NS
-
-                if [[ -z "$(oc projects -q | awk -v ns=$NS '$1 == ns {print $1}')" ]]; then
-                    oc new-project $NS
-                else
-                    echo "Namespace" $NS "already exists."
-                fi 
-
-            done
-
-            echo "Namespaces are ready"            
+            cd workspace/cp4i-ws/cp4i-deployer-helper
+                        
+            if [[ $(oc get sc | grep default | wc -l) -gt 0 ]]; then
+                oc get sc | grep default | awk '{system("oc patch storageclass " $1 " --patch-file resources/99-sc-remove-default.yaml")}'          
+            fi
+            
+            oc patch storageclass $(params.DEFAULT_SC) --patch-file resources/99-sc-set-default.yaml
         - name: VERSION
           value: latest
+      retries: 3
       runAfter:
         - cert-mgr-operator-installation
-      taskRef:
-        kind: Task
-        name: jgr-task-0.2
-      when:
-        - input: "$(tasks.setup-workspace.results.output)"
-          operator: in
-          values: ["true"]
-    - name: get-entitlement-key
-      params:
-        - name: KEY_ID
-          value: $(params.IBM_ENTITLEMENT_KEY_ID)
-        - name: SECRETS_MANAGER_ENDPOINT_URL
-          value: $(params.IBM_SECRETS_MANAGER_ENDPOINT)
-      runAfter:
-        - create-cp4i-base-namespaces
-      taskRef:
-        kind: Task
-        name: ibmcloud-secrets-manager-get
-      when:
-        - input: "$(tasks.setup-workspace.results.output)"
-          operator: in
-          values: ["true"]
-    - name: create-ibm-entitlement-key
-      params:
-        - name: SCRIPT
-          value: >-
-            set -o xtrace
-
-            CP4I_NAMESPACES=($(params.IDIG_NAMESPACE))
-
-            for NS in "${CP4I_NAMESPACES[@]}"
-
-            do
-
-                if oc get secret ibm-entitlement-key -n $NS >/dev/null 2>&1; then
-                    username=$(oc get secret ibm-entitlement-key -n $NS -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq -r '.auths."cp.icr.io".username')
-                    password=$(oc get secret ibm-entitlement-key -n $NS -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq -r '.auths."cp.icr.io".password')
-
-                    if [[ "$username" == "cp" ]] && [[ "$password" == "$(tasks.get-entitlement-key.results.secret-value)" ]]; then
-                        echo "Secret ibm-entitlement-key was already created. Skipping secret creation"
-                        exit 0
-                    else
-                        echo "Existing ibm-entitlement-key password does not match retrieved key. Deleting..."
-                        oc delete secret ibm-entitlement-key -n $NS --ignore-not-found=true
-
-                        echo "Creating new ibm-entitlement-key secret"
-                        oc create secret docker-registry ibm-entitlement-key \
-                            --docker-username=cp \
-                            --docker-password=$(tasks.get-entitlement-key.results.secret-value) \
-                            --docker-server=cp.icr.io \
-                            --namespace=$NS
-                    fi
-                else
-                    echo "Creating new ibm-entitlement-key secret"
-                    oc create secret docker-registry ibm-entitlement-key \
-                        --docker-username=cp \
-                        --docker-password=$(tasks.get-entitlement-key.results.secret-value) \
-                        --docker-server=cp.icr.io \
-                        --namespace=$NS
-                fi
-
-            done    
-        - name: VERSION
-          value: latest
-      runAfter:
-        - get-entitlement-key
-      taskRef:
-        kind: Task
-        name: jgr-task-0.2
-      when:
-        - input: "$(tasks.setup-workspace.results.output)"
-          operator: in
-          values: ["true"]
-    - name: define-idig-certificates
-      params:
-        - name: SCRIPT
-          value: |-
-            set -o xtrace
-
-            NS_NAME=$(params.IDIG_NAMESPACE)
-
-            cd workspace/cp4i-ws/cp4i-deployer-helper
-
-            echo "Defining IDIG Certificates..." "BLUE"
-
-            oc apply -f resources/85a-idig-ingress-issuer-config.yaml -n $NS_NAME
-            
-            echo "IDIG Certifates are ready."
-        - name: VERSION
-          value: latest
-      runAfter:
-        - create-ibm-entitlement-key
-      taskRef:
-        kind: Task
-        name: jgr-task-0.2
-      when:
-        - input: "$(tasks.setup-workspace.results.output)"
-          operator: in
-          values: ["true"]
-      workspaces:
-        - name: cp4i-ws
-    - name: create-private-registry-key
-      params:
-        - name: SCRIPT
-          value: >-
-            set -o xtrace
-
-            NS_NAME=$(params.IDIG_NAMESPACE)
-
-            SECRET_NAME="idig-registry-secret"
-
-            SA_NAME="idig-registry-sa"
-
-            IDIG_IMG_REGISTRY=$(params.IDIG_IMG_REGISTRY_ADDRESS)
-
-            USER_NAME=$(params.IDIG_REGISTRY_USER_NAME)
-
-            E_KEY=$(params.IDIG_REGISTRY_USER_PWD)
-
-            DEPLOYER_SECRET=""
-
-            cd workspace/cp4i-ws/cp4i-deployer-helper
-
-            if [[ "$IDIG_IMG_REGISTRY" == "image-registry.openshift-image-registry.svc:5000" ]] &&
-              [[ "$USER_NAME" == "kubeadmin" ]]; then
-              if [[ -z "$(oc get serviceaccount $SA_NAME -n $NS_NAME --no-headers --ignore-not-found=true)" ]]; then
-                echo "Creating ServiceAccount $SA_NAME in namespace $NS_NAME..."
-                oc create serviceaccount $SA_NAME -n $NS_NAME
-              else
-                echo "ServiceAccount $SA_NAME already exists, reusing it."
-              fi
-              echo "Grantting image-puller rights so the SA can pull from the internal registry"
-              oc policy add-role-to-user system:image-puller system:serviceaccount:$NS_NAME:$SA_NAME -n $NS_NAME
-              echo "Generating long-lived token for $SA_NAME..."
-              oc create token $SA_NAME -n $NS_NAME --duration=87600h
-              E_KEY=$(oc create token $SA_NAME -n $NS_NAME --duration=87600h)
-              IDIG_IMG_REGISTRY="image-registry.openshift-image-registry.svc:5000"
-              USER_NAME=$SA_NAME
-            fi
-
-            if [[ -n "$(oc get secret $SECRET_NAME -n $NS_NAME --no-headers --ignore-not-found=true)" ]]; then
-              echo "Deleting existing secret $SECRET_NAME in namespace $NS_NAME"
-              oc delete secret $SECRET_NAME -n $NS_NAME
-              echo "Re-creating secret $SECRET_NAME in namespace $NS_NAME"
-            else
-              echo "Creating secret $SECRET_NAME in namespace $NS_NAME..."
-            fi
-            
-            oc create secret docker-registry $SECRET_NAME \
-              --docker-username=$USER_NAME \
-              --docker-password=$E_KEY \
-              --docker-server=$IDIG_IMG_REGISTRY \
-              --namespace=$NS_NAME
-        - name: VERSION
-          value: latest
-      runAfter:
-        - define-idig-certificates
       taskRef:
         kind: Task
         name: jgr-task-0.2
@@ -463,8 +422,6 @@ spec:
 
             NS_NAME=$(params.IDIG_NAMESPACE)
 
-            IDIG_IMG_REGISTRY="$(params.IDIG_IMG_REGISTRY_ADDRESS)/$(params.IDIG_IMG_REGISTRY_NAMESPACE)"
-
             cd workspace/cp4i-ws/cp4i-deployer-helper
 
             echo "Deploying APIC CRDs..."
@@ -475,7 +432,6 @@ spec:
 
             ( echo "cat <<EOF" ; cat resources/85c-idig-apic-operator.yaml ;) | \
                 NS_NAME=${NS_NAME} \
-                IDIG_IMG_REGISTRY=${IDIG_IMG_REGISTRY} \
                 sh > idig-apic-operator.yaml
 
             echo "Deploying APIC operator..."
@@ -493,7 +449,35 @@ spec:
         - name: VERSION
           value: latest
       runAfter:
-        - create-private-registry-key
+        - set-default-storage-class
+      taskRef:
+        kind: Task
+        name: jgr-task-0.2
+      when:
+        - input: "$(tasks.setup-workspace.results.output)"
+          operator: in
+          values: ["true"]
+      workspaces:
+        - name: cp4i-ws
+    - name: define-idig-certificates
+      params:
+        - name: SCRIPT
+          value: |-
+            set -o xtrace
+
+            NS_NAME=$(params.IDIG_NAMESPACE)
+
+            cd workspace/cp4i-ws/cp4i-deployer-helper
+
+            echo "Defining IDIG Certificates..."
+
+            oc apply -f resources/85a-idig-ingress-issuer-config.yaml -n $NS_NAME
+            
+            echo "IDIG Certifates are ready."
+        - name: VERSION
+          value: latest
+      runAfter:
+        - apic-operator-installation
       taskRef:
         kind: Task
         name: jgr-task-0.2
@@ -578,8 +562,6 @@ spec:
             
             NS_NAME=$(params.IDIG_NAMESPACE)
 
-            IDIG_IMG_REGISTRY="$(params.IDIG_IMG_REGISTRY_ADDRESS)/$(params.IDIG_IMG_REGISTRY_NAMESPACE)"
-
             echo "Deploying Valkey CRDs..."
 
             oc apply --server-side -f resources/70a-apic-valkey-crds.yaml
@@ -588,7 +570,6 @@ spec:
 
             ( echo "cat <<EOF" ; cat resources/85j-idig-valkey-operator.yaml ;) | \
                 NS_NAME=${NS_NAME} \
-                IDIG_IMG_REGISTRY=${IDIG_IMG_REGISTRY} \
                 sh > idig-valkey-operator.yaml
 
             echo "Deploying Valkey operator..."
@@ -620,10 +601,7 @@ spec:
 
             export OCP_BLOCK_STORAGE=${OCP_BLOCK_STORAGE}
             
-            export IDIG_IMG_REGISTRY=${IDIG_IMG_REGISTRY}
-            
-            envsubst '${INST_NAME} ${IDIG_IMG_REGISTRY} ${OCP_BLOCK_STORAGE}' < resources/85i-idig-valkey-standalone-cr.yaml > idig-valkey-standalone-cr.yaml
-
+            envsubst '${INST_NAME} ${OCP_BLOCK_STORAGE}' < resources/85i-idig-valkey-standalone-cr.yaml > idig-valkey-standalone-cr.yaml
 
             echo "Deploying Valkey instance..."
 
@@ -645,7 +623,7 @@ spec:
         - name: VERSION
           value: latest
       runAfter:
-        - apic-operator-installation
+        - define-idig-certificates
       taskRef:
         kind: Task
         name: jgr-task-0.2
@@ -663,8 +641,6 @@ spec:
             set -o xtrace
 
             NS_NAME=$(params.IDIG_NAMESPACE)
-
-            IDIG_IMG_REGISTRY="$(params.IDIG_IMG_REGISTRY_ADDRESS)/$(params.IDIG_IMG_REGISTRY_NAMESPACE)"
 
             echo "Getting OCP Version..."
 
@@ -695,7 +671,6 @@ spec:
 
             ( echo "cat <<EOF" ; cat resources/85f-idig-idig-nanogw-operator.yaml ;) | \
               NS_NAME=${NS_NAME} \
-              IDIG_IMG_REGISTRY=${IDIG_IMG_REGISTRY} \
               sh > idig-idig-nanogw-operator.yaml
 
             echo "Deploying IDIG NanoGw operator..."
@@ -713,9 +688,7 @@ spec:
 
             export NS_NAME=${NS_NAME}
             
-            export IDIG_IMG_REGISTRY=${IDIG_IMG_REGISTRY}
-            
-            envsubst < resources/85g-idig-operator.yaml > idig-operator.yaml
+            envsubst '${NS_NAME}' < resources/85g-idig-operator.yaml > idig-operator.yaml
 
             echo "Deploying IDIG operator..."
 
@@ -760,7 +733,7 @@ spec:
 
             cd workspace/cp4i-ws/cp4i-deployer-helper
 
-            echo "Preparing YAML file..." "BLUE"
+            echo "Preparing YAML file..."
 
             ( echo "cat <<EOF" ; cat templates/template-idig-watsonx-credentials.yaml ;) | \
               WATSONX_API_KEY=${WATSONX_API_KEY} \
@@ -804,8 +777,6 @@ spec:
 
             INST_NAME="idig"
 
-            IDIG_IMG_REGISTRY="$(params.IDIG_IMG_REGISTRY_ADDRESS)/$(params.IDIG_IMG_REGISTRY_NAMESPACE)"
-
             OCP_BLOCK_STORAGE=$(params.OCP_BLOCK_STORAGE)
 
             echo "Preparing YAML file..."
@@ -814,7 +785,6 @@ spec:
             
             ( echo "cat <<EOF" ; cat instances/common/50-idig-cluster-instance.yaml ;) | \
               INST_NAME=${INST_NAME} \
-              IDIG_IMG_REGISTRY=${IDIG_IMG_REGISTRY} \
               STACK_HOST=${STACK_HOST} \
               OCP_BLOCK_STORAGE=${OCP_BLOCK_STORAGE} \
               sh > idig-cluster-instance.yaml
@@ -832,7 +802,7 @@ spec:
 
             while ! oc wait --for=condition=Ready
             DatapowerInteractGatewayCluster/$INST_NAME -n
-            $NS_NAME  2>/dev/null; do sleep 300; done
+            $NS_NAME  2>/dev/null; do sleep 100; done
 
             echo "IDIG Cluster instance is ready"
         - name: VERSION
